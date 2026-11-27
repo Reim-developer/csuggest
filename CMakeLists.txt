@@ -1,0 +1,72 @@
+cmake_minimum_required(VERSION 3.16)
+project(csuggest VERSION 0.1.0 LANGUAGES C CXX)
+
+add_library(csuggest src/error.c src/parse.c src/state.c src/help.c
+    src/config.c src/completion.c src/completion_bash.c src/completion_zsh.c
+    src/completion_fish.c src/completion_powershell.c)
+target_include_directories(csuggest PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>)
+target_compile_features(csuggest PUBLIC c_std_99)
+if(MSVC)
+    target_compile_options(csuggest PRIVATE /W4 /WX)
+else()
+    target_compile_options(csuggest PRIVATE -Wall -Wextra -Werror)
+endif()
+
+include(GNUInstallDirs)
+install(TARGETS csuggest
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+
+option(CSUGGEST_BUILD_EXAMPLES "Build csuggest examples" ON)
+
+if(CSUGGEST_BUILD_EXAMPLES)
+    add_executable(deploy examples/deploy.c)
+    target_link_libraries(deploy PRIVATE csuggest)
+    if(MSVC)
+        target_compile_options(deploy PRIVATE /W4 /WX)
+    else()
+        target_compile_options(deploy PRIVATE -Wall -Wextra -Werror)
+    endif()
+endif()
+
+option(CSUGGEST_BUILD_TESTS "Build csuggest tests" ON)
+
+if(CSUGGEST_BUILD_TESTS)
+    include(FetchContent)
+    FetchContent_Declare(
+        googletest
+        URL https://github.com/google/googletest/archive/refs/tags/v1.14.0.zip
+    )
+    # For Windows: prevent overriding the parent project's compiler/linker settings.
+    set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(googletest)
+
+    enable_testing()
+
+    set(CMAKE_CXX_STANDARD 17)
+    set(CMAKE_CXX_STANDARD_REQUIRED ON)
+    set(CMAKE_CXX_EXTENSIONS OFF)
+
+    add_executable(csuggest_tests
+        tests/test_parse.cxx
+        tests/test_completion.cxx
+        tests/test_config.cxx
+        tests/test_state.cxx
+    )
+    target_link_libraries(csuggest_tests PRIVATE csuggest GTest::gtest_main)
+    if(MSVC)
+        target_compile_options(csuggest_tests PRIVATE /W4 /WX)
+    else()
+        target_compile_options(csuggest_tests PRIVATE -Wall -Wextra -Werror)
+    endif()
+
+    include(GoogleTest)
+    gtest_discover_tests(csuggest_tests)
+
+    add_test(NAME shell_completion
+        COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_shell.sh
+                $<TARGET_FILE:deploy>)
+endif()
