@@ -13,6 +13,10 @@ if(MSVC)
 else()
     target_compile_options(csuggest PRIVATE -Wall -Wextra -Werror)
 endif()
+if(MSVC)
+    # fopen/getenv are ISO C; MSVC deprecates them as C4996.
+    target_compile_definitions(csuggest PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
 
 include(GNUInstallDirs)
 install(TARGETS csuggest
@@ -29,6 +33,10 @@ if(CSUGGEST_BUILD_EXAMPLES)
         target_compile_options(deploy PRIVATE /W4 /WX)
     else()
         target_compile_options(deploy PRIVATE -Wall -Wextra -Werror)
+    endif()
+    if(MSVC)
+        # getenv is ISO C; MSVC deprecates it as C4996.
+        target_compile_definitions(deploy PRIVATE _CRT_SECURE_NO_WARNINGS)
     endif()
 endif()
 
