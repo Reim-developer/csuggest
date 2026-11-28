@@ -337,7 +337,8 @@ TEST_F(ConfigTest, FileBadDouble) {
 }
 
 TEST_F(ConfigTest, FileDirectoryIsIoError) {
-    EXPECT_EQ(csuggest_load_file(st_, "/tmp"), CSUGGEST_ERR_IO);
+    /* "." is a directory on every platform; "/tmp" is POSIX-only. */
+    EXPECT_EQ(csuggest_load_file(st_, "."), CSUGGEST_ERR_IO);
 }
 
 TEST_F(ConfigTest, EnvBasic) {
