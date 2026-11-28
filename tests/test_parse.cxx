@@ -584,6 +584,34 @@ TEST_F(ParseTest, RootHelpText) {
     EXPECT_NE(out.find("[default: fast]"), std::string::npos);
 }
 
+TEST_F(ParseTest, HelpHidesDefaultWhenFlagged) {
+    long hidden_count = -1;
+    long shown_count = 5;
+    const csuggest_option opts[] = {
+        { 0, "hidden-count", "N", "Hidden default", CSUGGEST_INT,
+          &hidden_count, nullptr, CSUGGEST_COMPLETE_NONE, nullptr, nullptr,
+          CSUGGEST_OPT_HIDE_DEFAULT },
+        { 0, "shown-count", "N", "Shown default", CSUGGEST_INT,
+          &shown_count, nullptr, CSUGGEST_COMPLETE_NONE, nullptr, nullptr,
+          0 },
+    };
+    const csuggest_cmd cmd = {
+        "tool", "Test tool", nullptr, opts, 2, nullptr, 0,
+        nullptr, nullptr, 0,
+    };
+    FILE *fp = tmpfile();
+    ASSERT_NE(fp, nullptr);
+    ASSERT_GT(csuggest_print_help(&cmd, &cmd, fp), 0);
+    char buf[4096];
+    rewind(fp);
+    size_t got = fread(buf, 1, sizeof(buf) - 1, fp);
+    buf[got] = '\0';
+    fclose(fp);
+    std::string out(buf, got);
+    EXPECT_EQ(out.find("[default: -1]"), std::string::npos);
+    EXPECT_NE(out.find("[default: 5]"), std::string::npos);
+}
+
 TEST_F(ParseTest, PrintErrorText) {
     FILE *fp = tmpfile();
     ASSERT_NE(fp, nullptr);
