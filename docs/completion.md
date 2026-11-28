@@ -36,6 +36,32 @@ registration API: the shell set is fixed by the library.
 | fish | Static `complete -c` lines for subcommands, flags, and fixed choices; command substitution `(tool __complete ...)` for custom completers. File and directory options use the shell's file completion. |
 | powershell | `Register-ArgumentCompleter` with a `ScriptBlock` that calls `tool __complete` and returns `CompletionResult` entries. |
 
+### Templates
+
+The static parts of the scripts live in `templates/` as real shell
+scripts, not C string literals. Placeholders are plain identifiers:
+`__CSUGGEST_PROG__` for the program name and `__CSUGGEST_FUNC__` for
+the sanitized function name (bash, zsh). Because the placeholders are
+valid identifiers, each template parses as its own shell: lint them
+with `bash -n`, `zsh -n`, or `fish -n`.
+
+| Template | Covers |
+| --- | --- |
+| `bash.tmpl` | The whole bash script. |
+| `powershell.tmpl` | The whole PowerShell script. |
+| `zsh_header.tmpl`, `zsh_footer.tmpl` | The `#compdef` header and the `compdef` footer. |
+| `fish_header.tmpl` | The header comment. |
+
+The remaining lines are generated from the command tree (one line per
+option or subcommand) and stay in C: a template cannot hold a loop
+without a template engine, and the walks are the library's job.
+
+`cmake/embed_templates.cmake` embeds the templates as byte arrays in a
+generated C file at configure time, so the library never reads files at
+runtime. Editing a template re-runs configure
+(`CMAKE_CONFIGURE_DEPENDS`). Rendering streams to the caller-provided
+`FILE`: nothing is allocated.
+
 ## The `__complete` protocol
 
 The shell calls the binary with the words typed so far; the last argument
