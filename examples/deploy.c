@@ -101,7 +101,9 @@ static const csuggest_cmd staging_cmd = {
     .flags = 0,
 };
 
-static const csuggest_cmd root_subcommands[] = { prod_cmd, staging_cmd };
+/* Filled in main(): MSVC in C mode rejects struct values in a static
+   initializer (C2099), so the table cannot be initialized here. */
+static csuggest_cmd root_subcommands[2];
 
 static const csuggest_cmd root_cmd = {
     .name = "deploy",
@@ -123,6 +125,11 @@ int main(int argc, char **argv) {
     int ret = 0;
 
     (void)verbose;
+
+    /* The subcommand table is filled here, not in a static initializer:
+       struct values are not constant expressions in C (MSVC C2099). */
+    root_subcommands[0] = prod_cmd;
+    root_subcommands[1] = staging_cmd;
 
     /* 1. Dynamic completion: the shell runs `deploy __complete ...`. */
     rc = csuggest_handle_complete(&root_cmd, argc, argv, stdout);
