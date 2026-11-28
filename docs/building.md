@@ -21,7 +21,7 @@ $ ctest --test-dir build
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `CSUGGEST_BUILD_TESTS` | ON | Build the GoogleTest suites and the shell test |
-| `CSUGGEST_BUILD_EXAMPLES` | ON | Build `examples/deploy.c` as `deploy` |
+| `CSUGGEST_BUILD_EXAMPLES` | ON | Build `examples/deploy.c` as `deploy` and `examples/todo.c` as `todo` |
 
 ## Install
 

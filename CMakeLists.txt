@@ -47,6 +47,18 @@ if(CSUGGEST_BUILD_EXAMPLES)
         # getenv is ISO C; MSVC deprecates it as C4996.
         target_compile_definitions(deploy PRIVATE _CRT_SECURE_NO_WARNINGS)
     endif()
+
+    add_executable(todo examples/todo.c)
+    target_link_libraries(todo PRIVATE csuggest)
+    if(MSVC)
+        target_compile_options(todo PRIVATE /W4 /WX)
+    else()
+        target_compile_options(todo PRIVATE -Wall -Wextra -Werror)
+    endif()
+    if(MSVC)
+        # getenv/strtol are ISO C; MSVC deprecates them as C4996.
+        target_compile_definitions(todo PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
 endif()
 
 option(CSUGGEST_BUILD_TESTS "Build csuggest tests" ON)
@@ -91,4 +103,8 @@ if(CSUGGEST_BUILD_TESTS)
     add_test(NAME shell_completion
         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_shell.sh
                 $<TARGET_FILE:deploy>)
+
+    add_test(NAME shell_completion_todo
+        COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_shell_todo.sh
+                $<TARGET_FILE:todo>)
 endif()

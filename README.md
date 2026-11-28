@@ -91,7 +91,7 @@ $ tool completion bash > /etc/bash_completion.d/tool
 $ tool greet --name <TAB>   # no candidates: plain string option
 ```
 
-A fuller example is `examples/deploy.c`.
+Fuller examples are `examples/deploy.c` and `examples/todo.c`.
 
 ## Features
 
