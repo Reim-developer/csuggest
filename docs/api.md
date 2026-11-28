@@ -278,11 +278,22 @@ rules.
 ```c
 int csuggest_emit_completion(const csuggest_cmd *root, const char *shell,
                              FILE *out);
+int csuggest_completion_shell_count(void);
+const char *csuggest_completion_shell_name(int i);
+const char *csuggest_completion_shell_doc(int i);
 int csuggest_complete(const csuggest_cmd *root, char *const *words,
                       int word_count, const char *current,
                       csuggest_candidate *out, int cap);
 int csuggest_handle_complete(const csuggest_cmd *root, int argc, char **argv,
                              FILE *out);
 ```
+
+The supported shells live in one internal registry (name, one-line
+description of the mechanism, emitter function). `csuggest_emit_completion`
+looks `shell` up in that registry and returns `CSUGGEST_ERR_INVALID` for
+an unknown shell. `csuggest_completion_shell_count` returns the number of
+shells; `csuggest_completion_shell_name` / `csuggest_completion_shell_doc`
+return the shell's name and description for index `i`, or `NULL` when `i`
+is out of range.
 
 See `completion.md` for the emitters and the `__complete` protocol.

@@ -19,6 +19,16 @@ It returns bytes written, `CSUGGEST_ERR_INVALID` for an unknown shell, or
 `CSUGGEST_ERR_IO` on I/O error. The program name in the scripts is
 `root->name`.
 
+The shells live in one internal registry: each entry holds the shell name,
+a one-line description of the mechanism, and the emitter function.
+`csuggest_emit_completion` resolves `shell` by a linear lookup in that
+registry. The registry is also exposed read-only through
+`csuggest_completion_shell_count`,
+`csuggest_completion_shell_name(i)`, and `csuggest_completion_shell_doc(i)`
+(`NULL` when `i` is out of range), so callers can list the supported
+shells, e.g. in an unknown-shell error message. There is no public
+registration API: the shell set is fixed by the library.
+
 | Shell | Generated script |
 | --- | --- |
 | bash | A `complete -F` shim. The shim calls `tool __complete` with the words typed so far; the binary answers, so the script never goes stale. |
