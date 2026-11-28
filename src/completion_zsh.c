@@ -20,6 +20,28 @@ static int zsh_escape(FILE *out, int *total, const char *s) {
     return 0;
 }
 
+/* Escape one item of an _arguments action list: \ -> \\, ' -> '\'',
+ * space -> '\ ', ( -> \(, ) -> \), [ -> \[, ] -> \], : -> \:.
+ * The spec is single-quoted in the shell, so a literal ' must close and
+ * reopen the quote; every other escape is a backslash escape that zsh's
+ * word parser unescapes when the list is read. */
+static int zsh_escape_action_item(FILE *out, int *total, const char *s) {
+    for (; *s; s++) {
+        if (*s == '\'') {
+            if (csu_emit(out, total, "'\\''") != 0)
+                return -1;
+        } else if (*s == '\\' || *s == ' ' || *s == '(' || *s == ')' ||
+                   *s == '[' || *s == ']' || *s == ':') {
+            if (csu_emitf(out, total, "\\%c", *s) != 0)
+                return -1;
+        } else {
+            if (csu_emitf(out, total, "%c", *s) != 0)
+                return -1;
+        }
+    }
+    return 0;
+}
+
 /* Function name for a command: _prog_path_segments, sanitized. */
 static void zsh_func_name(char *dst, size_t cap, const char *prog,
                           const csuggest_cmd *root,
@@ -131,7 +153,9 @@ static int emit_zsh_action(FILE *out, int *total, const csuggest_cmd *root,
             for (i = 0; opt->choices[i]; i++) {
                 if (i > 0 && csu_emit(out, total, " ") != 0)
                     return -1;
-                if (csu_emit(out, total, opt->choices[i]) != 0)
+                /* Choices are data, not identifiers: escape them, or a
+                 * space, quote, or paren in a choice breaks the script. */
+                if (zsh_escape_action_item(out, total, opt->choices[i]) != 0)
                     return -1;
             }
         }
@@ -277,6 +301,19 @@ static int emit_zsh_specs(FILE *out, int *total, const csuggest_cmd *root,
     return 0;
 }
 
+/* Emit the indent (first alternative) or a '|' separator (later ones)
+ * for one alternative of the subcommand-scan case. */
+static int emit_zsh_case_sep(FILE *out, int *total, int *first) {
+    if (*first) {
+        if (csu_emit(out, total, "            ") != 0)
+            return -1;
+        *first = 0;
+    } else if (csu_emit(out, total, "|") != 0) {
+        return -1;
+    }
+    return 0;
+}
+
 static int emit_zsh_cmd(FILE *out, int *total, const csuggest_cmd *root,
                         const csuggest_cmd *cmd, const char *prog) {
     char func[128];
@@ -326,7 +363,9 @@ static int emit_zsh_cmd(FILE *out, int *total, const csuggest_cmd *root,
             int first = 1;
             int s;
             /* Value-taking options of this command, plus the globals: the
-             * word after one of them is a value, not a subcommand. */
+             * word after one of them is a value, not a subcommand. Each
+             * option contributes every form it has: a value given as
+             * `-c 5` must skip just like one given as `--count 5`. */
             for (s = 0; s < 2; s++) {
                 const csuggest_cmd *src = s == 0 ? cmd : root;
                 if (s == 1 && cmd == root)
@@ -335,17 +374,15 @@ static int emit_zsh_cmd(FILE *out, int *total, const csuggest_cmd *root,
                     const csuggest_option *opt = &src->options[i];
                     if (!csu_option_visible(opt) || !csu_takes_value(opt))
                         continue;
-                    if (first) {
-                        if (csu_emit(out, total, "            ") != 0)
-                            return -1;
-                        first = 0;
-                    } else if (csu_emit(out, total, "|") != 0) {
-                        return -1;
-                    }
                     if (opt->long_name) {
+                        if (emit_zsh_case_sep(out, total, &first) != 0)
+                            return -1;
                         if (csu_emitf(out, total, "--%s", opt->long_name) != 0)
                             return -1;
-                    } else if (opt->short_name) {
+                    }
+                    if (opt->short_name) {
+                        if (emit_zsh_case_sep(out, total, &first) != 0)
+                            return -1;
                         if (csu_emitf(out, total, "-%c", opt->short_name) != 0)
                             return -1;
                     }

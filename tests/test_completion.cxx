@@ -113,17 +113,21 @@ std::set<std::string> texts(csuggest_candidate *out, int n) {
     return s;
 }
 
-std::string emit(const char *shell) {
+std::string emit_root(const csuggest_cmd *root, const char *shell) {
     FILE *fp = tmpfile();
     if (!fp)
         return "";
-    int rc = csuggest_emit_completion(&g_root_cmd, shell, fp);
+    int rc = csuggest_emit_completion(root, shell, fp);
     std::string out = read_all(fp);
     fclose(fp);
     /* Emitters return bytes written (>= 0) on success, negative on error. */
     if (rc < 0)
         return "<error>";
     return out;
+}
+
+std::string emit(const char *shell) {
+    return emit_root(&g_root_cmd, shell);
 }
 
 TEST(Completion, Subcommands) {
@@ -361,6 +365,112 @@ TEST(Completion, EmitterUnknownShell) {
     EXPECT_EQ(csuggest_emit_completion(&g_root_cmd, "tcsh", fp),
               CSUGGEST_ERR_INVALID);
     fclose(fp);
+}
+
+/* A value option with a short name must be recognized in its short form
+ * by the zsh subcommand scan: `tool -c 5 run <TAB>` has to dispatch to
+ * run, just like `tool --count 5 run <TAB>`. */
+TEST(Completion, ZshCaseListsShortForm) {
+    static long count = 0;
+    static int verbose = 0;
+    static const csuggest_option root_opts[] = {
+        { 'c', "count", "N", "Count", CSUGGEST_INT, &count, nullptr,
+          CSUGGEST_COMPLETE_NONE, nullptr, nullptr, 0 },
+        { 'v', "verbose", nullptr, "Verbose", CSUGGEST_FLAG, &verbose,
+          nullptr, CSUGGEST_COMPLETE_NONE, nullptr, nullptr, 0 },
+    };
+    static const csuggest_cmd run_cmd = {
+        "run", "Run it", nullptr, nullptr, 0, nullptr, 0, nullptr, nullptr,
+        0,
+    };
+    static const csuggest_cmd subs[] = { run_cmd };
+    static const csuggest_cmd root = {
+        "tool", "Tool", nullptr, root_opts, 2, subs, 1, nullptr, nullptr, 0,
+    };
+    std::string out = emit_root(&root, "zsh");
+    EXPECT_NE(out.find("--count|-c)"), std::string::npos);
+    /* The _arguments specs are unchanged: both forms listed separately. */
+    EXPECT_NE(out.find("'-c+"), std::string::npos);
+    EXPECT_NE(out.find("'--count="), std::string::npos);
+}
+
+/* Choices are data, not identifiers: a space, quote, or paren in a
+ * choice must be escaped, or the generated zsh script is a syntax
+ * error. */
+TEST(Completion, ZshChoicesEscaped) {
+    static const char *mode = "fast";
+    static const char *weird_choices[] = {
+        "a b", "o'clock", "x)y", "with:colon", "back\\slash", nullptr,
+    };
+    static const csuggest_option run_opts[] = {
+        { 0, "mode", "MODE", "Mode", CSUGGEST_CHOICE, &mode, weird_choices,
+          CSUGGEST_COMPLETE_CHOICE, nullptr, nullptr, 0 },
+    };
+    static const csuggest_cmd run_cmd = {
+        "run", "Run it", nullptr, run_opts, 1, nullptr, 0, nullptr, nullptr,
+        0,
+    };
+    static const csuggest_cmd subs[] = { run_cmd };
+    static const csuggest_cmd root = {
+        "tool", "Tool", nullptr, nullptr, 0, subs, 1, nullptr, nullptr, 0,
+    };
+    std::string out = emit_root(&root, "zsh");
+    EXPECT_NE(out.find("(a\\ b o'\\''clock x\\)y with\\:colon "
+                       "back\\\\slash)"),
+              std::string::npos);
+}
+
+/* Choices are data, not identifiers: a space or quote in a choice must
+ * be escaped, or the generated fish script splits it into two candidates
+ * or breaks the quoting. */
+TEST(Completion, FishChoicesEscaped) {
+    static const char *mode = "fast";
+    static const char *weird_choices[] = {
+        "a b", "o'clock", "x)y", "with:colon", "back\\slash", nullptr,
+    };
+    static const csuggest_option run_opts[] = {
+        { 0, "mode", "MODE", "Mode", CSUGGEST_CHOICE, &mode, weird_choices,
+          CSUGGEST_COMPLETE_CHOICE, nullptr, nullptr, 0 },
+    };
+    static const csuggest_cmd run_cmd = {
+        "run", "Run it", nullptr, run_opts, 1, nullptr, 0, nullptr, nullptr,
+        0,
+    };
+    static const csuggest_cmd subs[] = { run_cmd };
+    static const csuggest_cmd root = {
+        "tool", "Tool", nullptr, nullptr, 0, subs, 1, nullptr, nullptr, 0,
+    };
+    std::string out = emit_root(&root, "fish");
+    EXPECT_NE(out.find("-a \"a\\\\ b o\\\\'clock x\\\\)y with:colon "
+                       "back\\\\\\\\slash\""),
+              std::string::npos);
+}
+
+/* A multi-word subcommand description in the fish -a list must be a
+ * real description, not bogus candidates: the -a argument is
+ * double-quoted, the separator is a literal `\t`, and spaces are
+ * escaped (a real tab byte is just an item separator, so the old
+ * format offered "to" and "production" as candidates). */
+TEST(Completion, FishSubcommandHelpEscaped) {
+    std::string out = emit("fish");
+    EXPECT_NE(out.find("prod\\tDeploy\\\\ to\\\\ production"),
+              std::string::npos);
+    EXPECT_NE(out.find("staging\\tDeploy\\\\ to\\\\ staging"),
+              std::string::npos);
+}
+
+/* A value-taking option requires its parameter: without -r, fish only
+ * offers the -a list attached (--opt=value) and completes the next word
+ * with files instead. Flags take no -r. */
+TEST(Completion, FishValueOptionRequiresParameter) {
+    std::string out = emit("fish");
+    EXPECT_NE(out.find("-l region -r -a \"us eu asia\""), std::string::npos);
+    EXPECT_NE(out.find("-l tag -r -a '(tool __complete prod --tag"),
+              std::string::npos);
+    EXPECT_NE(out.find("-l manifest -r -d 'Manifest file'"),
+              std::string::npos);
+    EXPECT_NE(out.find("-l dry-run -d 'Print the plan without applying it'"),
+              std::string::npos);
 }
 
 TEST(Completion, ShellEnumeration) {
