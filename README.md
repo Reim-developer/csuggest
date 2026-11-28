@@ -33,10 +33,12 @@ static const csuggest_option greet_options[] = {
       NULL, CSUGGEST_COMPLETE_NONE, NULL, NULL, 0 },
 };
 
-static const csuggest_cmd greet_cmd = {
-    .name = "greet", .help = "Print a greeting",
-    .options = greet_options, .option_count = 1,
-    .handler = run_greet,
+static const csuggest_cmd root_subcommands[] = {
+    {
+        .name = "greet", .help = "Print a greeting",
+        .options = greet_options, .option_count = 1,
+        .handler = run_greet,
+    },
 };
 
 static const csuggest_option root_options[] = {
@@ -48,7 +50,7 @@ static const csuggest_cmd root_cmd = {
     .name = "tool",
     .help = "Example tool",
     .options = root_options, .option_count = 1,
-    .subcommands = (const csuggest_cmd[]){ greet_cmd },
+    .subcommands = root_subcommands,
     .subcommand_count = 1,
 };
 
