@@ -252,11 +252,15 @@ int csuggest_print_error(const csuggest_state *st, FILE *out);
 
 `csuggest_print_help` prints the `Usage:` line (built from the path from
 `root` to `cmd`), the long description if present, a `Commands:` section
-for commands with subcommands, and an `Options:` section. `root` may be
-`NULL`, in which case only `cmd->name` is shown in the `Usage:` line.
-Hidden options and commands are omitted. String, choice, path, and
-directory defaults are shown as `[default: X]` when `*dest` is non-`NULL`.
-Returns bytes written, or a negative error.
+for commands with subcommands, and an `Options:` section. When `cmd` is a
+subcommand, a `Global options:` section follows, listing the root's
+options (root options apply everywhere, so they are documented where
+they can be used); it is omitted when `cmd` is the root or when the root
+has no visible options, and the built-in `-h, --help` line is not
+repeated there. `root` may be `NULL`, in which case only `cmd->name` is
+shown in the `Usage:` line. Hidden options and commands are omitted.
+String, choice, path, and directory defaults are shown as `[default: X]`
+when `*dest` is non-`NULL`. Returns bytes written, or a negative error.
 
 `csuggest_print_error` prints one error line, e.g.
 `deploy: error: unknown option '--foo'`. Returns bytes written, or a

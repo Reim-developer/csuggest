@@ -563,6 +563,22 @@ TEST_F(ParseTest, HelpText) {
     EXPECT_NE(out.find("--req <VAL>"), std::string::npos);
     EXPECT_EQ(out.find("--secret"), std::string::npos);
     EXPECT_NE(out.find("-h, --help"), std::string::npos);
+    /* Root options are global: a subcommand's help lists them under
+     * their own heading, after the command's own options. */
+    size_t globals = out.find("Global options:");
+    EXPECT_NE(globals, std::string::npos);
+    EXPECT_LT(out.find("Options:"), globals);
+    EXPECT_NE(out.find("--verbose", globals), std::string::npos);
+    EXPECT_NE(out.find("--mode <MODE>", globals), std::string::npos);
+    /* The built-in -h line is rendered once, not repeated in the
+     * global section. */
+    size_t help_count = 0;
+    size_t pos = 0;
+    while ((pos = out.find("-h, --help", pos)) != std::string::npos) {
+        help_count++;
+        pos += 10;
+    }
+    EXPECT_EQ(help_count, 1u);
 }
 
 TEST_F(ParseTest, RootHelpText) {
@@ -582,6 +598,83 @@ TEST_F(ParseTest, RootHelpText) {
     EXPECT_NE(out.find("--mode <MODE>"), std::string::npos);
     EXPECT_NE(out.find("(fast, slow)"), std::string::npos);
     EXPECT_NE(out.find("[default: fast]"), std::string::npos);
+    /* The root's own help has no separate global section: its options
+     * are already the Options section. */
+    EXPECT_EQ(out.find("Global options:"), std::string::npos);
+}
+
+TEST_F(ParseTest, HelpGlobalSectionSkipsHiddenAndHonorsHideDefault) {
+    long hidden_val = 0;
+    long sentinel = -1;
+    long shown = 7;
+    const char *own = nullptr;
+    const csuggest_option root_opts[] = {
+        { 0, "internal", nullptr, "Internal", CSUGGEST_FLAG,
+          &hidden_val, nullptr, CSUGGEST_COMPLETE_NONE, nullptr, nullptr,
+          CSUGGEST_OPT_HIDDEN },
+        { 0, "sentinel", "N", "Sentinel", CSUGGEST_INT,
+          &sentinel, nullptr, CSUGGEST_COMPLETE_NONE, nullptr, nullptr,
+          CSUGGEST_OPT_HIDE_DEFAULT },
+        { 0, "shown", "N", "Shown", CSUGGEST_INT,
+          &shown, nullptr, CSUGGEST_COMPLETE_NONE, nullptr, nullptr, 0 },
+    };
+    const csuggest_option sub_opts[] = {
+        { 0, "own", "VAL", "Own option", CSUGGEST_STRING,
+          &own, nullptr, CSUGGEST_COMPLETE_NONE, nullptr, nullptr, 0 },
+    };
+    const csuggest_cmd sub = {
+        "sub", "Sub command", nullptr, sub_opts, 1, nullptr, 0,
+        nullptr, nullptr, 0,
+    };
+    const csuggest_cmd subs[] = { sub };
+    const csuggest_cmd root = {
+        "tool", "Test tool", nullptr, root_opts, 3, subs, 1,
+        nullptr, nullptr, 0,
+    };
+    FILE *fp = tmpfile();
+    ASSERT_NE(fp, nullptr);
+    ASSERT_GT(csuggest_print_help(&root, &subs[0], fp), 0);
+    char buf[4096];
+    rewind(fp);
+    size_t got = fread(buf, 1, sizeof(buf) - 1, fp);
+    buf[got] = '\0';
+    fclose(fp);
+    std::string out(buf, got);
+    size_t globals = out.find("Global options:");
+    EXPECT_NE(globals, std::string::npos);
+    EXPECT_NE(out.find("--own <VAL>"), std::string::npos);
+    EXPECT_LT(out.find("--own <VAL>"), globals);
+    EXPECT_EQ(out.find("--internal"), std::string::npos);
+    EXPECT_EQ(out.find("[default: -1]"), std::string::npos);
+    EXPECT_NE(out.find("[default: 7]", globals), std::string::npos);
+}
+
+TEST_F(ParseTest, HelpNoGlobalSectionWhenRootHasNoOptions) {
+    const char *own = nullptr;
+    const csuggest_option sub_opts[] = {
+        { 0, "own", "VAL", "Own option", CSUGGEST_STRING,
+          &own, nullptr, CSUGGEST_COMPLETE_NONE, nullptr, nullptr, 0 },
+    };
+    const csuggest_cmd sub = {
+        "sub", "Sub command", nullptr, sub_opts, 1, nullptr, 0,
+        nullptr, nullptr, 0,
+    };
+    const csuggest_cmd subs[] = { sub };
+    const csuggest_cmd root = {
+        "tool", "Test tool", nullptr, nullptr, 0, subs, 1,
+        nullptr, nullptr, 0,
+    };
+    FILE *fp = tmpfile();
+    ASSERT_NE(fp, nullptr);
+    ASSERT_GT(csuggest_print_help(&root, &subs[0], fp), 0);
+    char buf[4096];
+    rewind(fp);
+    size_t got = fread(buf, 1, sizeof(buf) - 1, fp);
+    buf[got] = '\0';
+    fclose(fp);
+    std::string out(buf, got);
+    EXPECT_EQ(out.find("Global options:"), std::string::npos);
+    EXPECT_NE(out.find("--own <VAL>"), std::string::npos);
 }
 
 TEST_F(ParseTest, HelpHidesDefaultWhenFlagged) {

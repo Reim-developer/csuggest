@@ -104,15 +104,80 @@ static int help_is_shadowed(const csuggest_cmd *cmd) {
     return 0;
 }
 
+/* Render one option list under the given heading (without the trailing
+ * colon). When include_help is set, the built-in -h, --help line is
+ * appended unless the command shadows it. Hidden options are skipped. */
+static int emit_option_list(FILE *out, int *total,
+                            const csuggest_cmd *cmd, const char *heading,
+                            int include_help) {
+    int max_inv = 0;
+    int shadowed = 0;
+    int i;
+
+    {
+        char inv[256];
+        for (i = 0; i < cmd->option_count; i++) {
+            const csuggest_option *opt = &cmd->options[i];
+            size_t w;
+            if (!csu_option_visible(opt))
+                continue;
+            w = build_invocation(opt, inv, sizeof(inv));
+            if ((int)w > max_inv)
+                max_inv = (int)w;
+        }
+        if (include_help) {
+            shadowed = help_is_shadowed(cmd);
+            if (!shadowed && (int)strlen("-h, --help") > max_inv)
+                max_inv = (int)strlen("-h, --help");
+        }
+    }
+    if (emitf(out, total, "\n%s:\n", heading) != 0)
+        return -1;
+    for (i = 0; i < cmd->option_count; i++) {
+        const csuggest_option *opt = &cmd->options[i];
+        char inv[256];
+        int has_text;
+        if (!csu_option_visible(opt))
+            continue;
+        build_invocation(opt, inv, sizeof(inv));
+        has_text = opt->help != NULL ||
+                   (opt->type == CSUGGEST_CHOICE && opt->choices != NULL) ||
+                   ((opt->type == CSUGGEST_STRING ||
+                     opt->type == CSUGGEST_CHOICE ||
+                     opt->type == CSUGGEST_PATH ||
+                     opt->type == CSUGGEST_DIR) &&
+                    opt->dest && *(const char **)opt->dest != NULL) ||
+                   ((opt->type == CSUGGEST_INT ||
+                     opt->type == CSUGGEST_DOUBLE) &&
+                    opt->dest != NULL);
+        if (emitf(out, total, "  %-*s", max_inv, inv) != 0)
+            return -1;
+        if (has_text) {
+            if (emit(out, total, "   ") != 0)
+                return -1;
+            if (opt->help && emit(out, total, opt->help) != 0)
+                return -1;
+            if (emit_suffixes(out, total, opt) != 0)
+                return -1;
+        }
+        if (emit(out, total, "\n") != 0)
+            return -1;
+    }
+    if (include_help && !shadowed) {
+        if (emitf(out, total, "  %-*s   %s\n", max_inv, "-h, --help",
+                  "Show this help and exit") != 0)
+            return -1;
+    }
+    return 0;
+}
+
 int csuggest_print_help(const csuggest_cmd *root, const csuggest_cmd *cmd,
                         FILE *out) {
     int total = 0;
     const csuggest_cmd *path_nodes[64];
     int path_len = 0;
     int has_path;
-    int max_inv = 0;
     int max_name = 0;
-    int shadowed;
     int i;
 
     if (!cmd || !out)
@@ -183,56 +248,24 @@ int csuggest_print_help(const csuggest_cmd *root, const csuggest_cmd *cmd,
     }
 
     /* Options section. */
-    shadowed = help_is_shadowed(cmd);
-    {
-        char inv[256];
-        for (i = 0; i < cmd->option_count; i++) {
-            const csuggest_option *opt = &cmd->options[i];
-            size_t w;
-            if (!csu_option_visible(opt))
-                continue;
-            w = build_invocation(opt, inv, sizeof(inv));
-            if ((int)w > max_inv)
-                max_inv = (int)w;
-        }
-        if (!shadowed && (int)strlen("-h, --help") > max_inv)
-            max_inv = (int)strlen("-h, --help");
-    }
-    if (emit(out, &total, "\nOptions:\n") != 0)
+    if (emit_option_list(out, &total, cmd, "Options", 1) != 0)
         return CSUGGEST_ERR_IO;
-    for (i = 0; i < cmd->option_count; i++) {
-        const csuggest_option *opt = &cmd->options[i];
-        char inv[256];
-        int has_text;
-        if (!csu_option_visible(opt))
-            continue;
-        build_invocation(opt, inv, sizeof(inv));
-        has_text = opt->help != NULL ||
-                   (opt->type == CSUGGEST_CHOICE && opt->choices != NULL) ||
-                   ((opt->type == CSUGGEST_STRING ||
-                     opt->type == CSUGGEST_CHOICE ||
-                     opt->type == CSUGGEST_PATH ||
-                     opt->type == CSUGGEST_DIR) &&
-                    opt->dest && *(const char **)opt->dest != NULL) ||
-                   ((opt->type == CSUGGEST_INT ||
-                     opt->type == CSUGGEST_DOUBLE) &&
-                    opt->dest != NULL);
-        if (emitf(out, &total, "  %-*s", max_inv, inv) != 0)
-            return CSUGGEST_ERR_IO;
-        if (has_text) {
-            if (emit(out, &total, "   ") != 0)
-                return CSUGGEST_ERR_IO;
-            if (opt->help && emit(out, &total, opt->help) != 0)
-                return CSUGGEST_ERR_IO;
-            if (emit_suffixes(out, &total, opt) != 0)
-                return CSUGGEST_ERR_IO;
+
+    /* Global options: root options apply everywhere, so a subcommand's
+     * help lists them under their own heading (hidden ones stay hidden,
+     * and the built-in -h line is not repeated). No section when the
+     * matched command is the root, or when the root has no visible
+     * options. */
+    if (root != NULL && root != cmd) {
+        int visible = 0;
+        for (i = 0; i < root->option_count; i++) {
+            if (csu_option_visible(&root->options[i])) {
+                visible = 1;
+                break;
+            }
         }
-        if (emit(out, &total, "\n") != 0)
-            return CSUGGEST_ERR_IO;
-    }
-    if (!shadowed) {
-        if (emitf(out, &total, "  %-*s   %s\n", max_inv, "-h, --help",
-                  "Show this help and exit") != 0)
+        if (visible &&
+            emit_option_list(out, &total, root, "Global options", 0) != 0)
             return CSUGGEST_ERR_IO;
     }
 
