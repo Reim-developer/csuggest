@@ -72,6 +72,8 @@ if "$DEPLOY_BIN" completion tcsh > /dev/null 2>"$errfile"; then
     fail=1
 else
     expect_contains "completion unknown shell message" "unknown shell" "$(cat "$errfile")"
+    expect_contains "completion unknown shell lists bash" "bash" "$(cat "$errfile")"
+    expect_contains "completion unknown shell lists powershell" "powershell" "$(cat "$errfile")"
 fi
 if "$DEPLOY_BIN" completion > /dev/null 2>"$errfile"; then
     echo "FAIL: bare completion should exit non-zero"

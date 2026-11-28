@@ -12,6 +12,15 @@
 int csuggest_emit_completion(const csuggest_cmd *root, const char *shell,
                              FILE *out);
 
+/* The shells `csuggest_emit_completion` supports, in registry order.
+ * `csuggest_completion_shell_count` returns the number of shells.
+ * `csuggest_completion_shell_name` / `csuggest_completion_shell_doc`
+ * return the shell's name and a one-line description of the mechanism it
+ * uses, or NULL when `i` is out of range. */
+int csuggest_completion_shell_count(void);
+const char *csuggest_completion_shell_name(int i);
+const char *csuggest_completion_shell_doc(int i);
+
 /* Dynamic completion. `words` are the completed words, `current` is the
  * word being completed (may be ""). Fills at most `cap` candidates into
  * caller-allocated `out`. Returns the number of candidates, or

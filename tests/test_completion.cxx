@@ -363,4 +363,30 @@ TEST(Completion, EmitterUnknownShell) {
     fclose(fp);
 }
 
+TEST(Completion, ShellEnumeration) {
+    EXPECT_EQ(csuggest_completion_shell_count(), 4);
+    EXPECT_STREQ(csuggest_completion_shell_name(0), "bash");
+    EXPECT_STREQ(csuggest_completion_shell_name(1), "zsh");
+    EXPECT_STREQ(csuggest_completion_shell_name(2), "fish");
+    EXPECT_STREQ(csuggest_completion_shell_name(3), "powershell");
+    /* Each doc names its shell's mechanism. */
+    ASSERT_NE(csuggest_completion_shell_doc(0), nullptr);
+    EXPECT_NE(std::strstr(csuggest_completion_shell_doc(0), "__complete"),
+              nullptr);
+    ASSERT_NE(csuggest_completion_shell_doc(1), nullptr);
+    EXPECT_NE(std::strstr(csuggest_completion_shell_doc(1), "_arguments"),
+              nullptr);
+    ASSERT_NE(csuggest_completion_shell_doc(2), nullptr);
+    EXPECT_NE(std::strstr(csuggest_completion_shell_doc(2), "complete -c"),
+              nullptr);
+    ASSERT_NE(csuggest_completion_shell_doc(3), nullptr);
+    EXPECT_NE(std::strstr(csuggest_completion_shell_doc(3),
+                          "Register-ArgumentCompleter"),
+              nullptr);
+    EXPECT_EQ(csuggest_completion_shell_name(-1), nullptr);
+    EXPECT_EQ(csuggest_completion_shell_name(4), nullptr);
+    EXPECT_EQ(csuggest_completion_shell_doc(-1), nullptr);
+    EXPECT_EQ(csuggest_completion_shell_doc(4), nullptr);
+}
+
 }  // namespace

@@ -319,18 +319,53 @@ int csuggest_complete(const csuggest_cmd *root, char *const *words,
     return ctx.count;
 }
 
+/* Shell completion registry: one entry per supported shell, with a
+ * one-line description of the mechanism. The table is the single source
+ * of truth for `csuggest_emit_completion` and the enumeration API. */
+typedef struct csuggest_completion_shell {
+    const char *name;  /* "bash" */
+    const char *doc;   /* one line: shell + mechanism */
+    int (*emit)(const csuggest_cmd *root, FILE *out);
+} csuggest_completion_shell;
+
+static const csuggest_completion_shell csu_shells[] = {
+    { "bash", "Bash: dynamic shim calling `prog __complete`",
+      csu_emit_bash },
+    { "zsh", "Zsh: `#compdef` script with `_arguments` per command",
+      csu_emit_zsh },
+    { "fish",
+      "Fish: static `complete -c` lines, `(prog __complete ...)` for custom values",
+      csu_emit_fish },
+    { "powershell",
+      "PowerShell: `Register-ArgumentCompleter` calling `prog __complete`",
+      csu_emit_powershell },
+};
+
+int csuggest_completion_shell_count(void) {
+    return (int)(sizeof(csu_shells) / sizeof(csu_shells[0]));
+}
+
+const char *csuggest_completion_shell_name(int i) {
+    if (i < 0 || i >= csuggest_completion_shell_count())
+        return NULL;
+    return csu_shells[i].name;
+}
+
+const char *csuggest_completion_shell_doc(int i) {
+    if (i < 0 || i >= csuggest_completion_shell_count())
+        return NULL;
+    return csu_shells[i].doc;
+}
+
 int csuggest_emit_completion(const csuggest_cmd *root, const char *shell,
                              FILE *out) {
+    int i;
     if (!root || !shell || !out)
         return CSUGGEST_ERR_INVALID;
-    if (strcmp(shell, "bash") == 0)
-        return csu_emit_bash(root, out);
-    if (strcmp(shell, "zsh") == 0)
-        return csu_emit_zsh(root, out);
-    if (strcmp(shell, "fish") == 0)
-        return csu_emit_fish(root, out);
-    if (strcmp(shell, "powershell") == 0)
-        return csu_emit_powershell(root, out);
+    for (i = 0; i < csuggest_completion_shell_count(); i++) {
+        if (strcmp(shell, csu_shells[i].name) == 0)
+            return csu_shells[i].emit(root, out);
+    }
     return CSUGGEST_ERR_INVALID;
 }
 

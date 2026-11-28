@@ -137,7 +137,13 @@ int main(int argc, char **argv) {
         }
         rc = csuggest_emit_completion(&root_cmd, argv[2], stdout);
         if (rc < 0) {
-            fprintf(stderr, "deploy: error: unknown shell '%s'\n", argv[2]);
+            int i;
+            fprintf(stderr, "deploy: error: unknown shell '%s' (supported:",
+                    argv[2]);
+            for (i = 0; i < csuggest_completion_shell_count(); i++)
+                fprintf(stderr, "%s%s", i > 0 ? ", " : " ",
+                        csuggest_completion_shell_name(i));
+            fprintf(stderr, ")\n");
             return 2;
         }
         return 0;
