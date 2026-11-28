@@ -73,6 +73,8 @@ static int emit_suffixes(FILE *out, int *total,
         if (emit(out, total, ")") != 0)
             return -1;
     }
+    if (opt->flags & CSUGGEST_OPT_HIDE_DEFAULT)
+        return 0;
     if (opt->type == CSUGGEST_STRING || opt->type == CSUGGEST_CHOICE ||
         opt->type == CSUGGEST_PATH || opt->type == CSUGGEST_DIR) {
         const char *d = opt->dest ? *(const char **)opt->dest : NULL;
@@ -248,7 +250,11 @@ int csuggest_print_error(const csuggest_state *st, FILE *out) {
         return CSUGGEST_ERR_IO;
     switch (st->error) {
     case CSUGGEST_ERR_UNKNOWN:
-        if (st->error_token && st->error_token[0] == '-') {
+        /* A token is an option only when it starts with '-' and has more
+         * characters: a bare "-" is a non-option token (a mistyped
+         * subcommand here), not an option. */
+        if (st->error_token && st->error_token[0] == '-' &&
+            st->error_token[1] != '\0') {
             if (emitf(out, &total, "unknown option '%s'",
                       st->error_token) != 0)
                 return CSUGGEST_ERR_IO;
