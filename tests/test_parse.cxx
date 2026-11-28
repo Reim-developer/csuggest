@@ -235,6 +235,35 @@ TEST_F(ParseTest, BadDouble) {
     EXPECT_EQ(parse({ "--ratio", "abc" }), CSUGGEST_ERR_INVALID);
 }
 
+/* strtol/strtod skip leading whitespace, but " 42" is not a clean value:
+ * it must be rejected, like the trailing-space "42 " already is. */
+TEST_F(ParseTest, BadIntLeadingSpace) {
+    EXPECT_EQ(parse({ "--count", " 42" }), CSUGGEST_ERR_INVALID);
+    EXPECT_EQ(parse({ "--count", "\t42" }), CSUGGEST_ERR_INVALID);
+    EXPECT_EQ(parse({ "--count", "42 " }), CSUGGEST_ERR_INVALID);
+}
+
+TEST_F(ParseTest, BadDoubleLeadingSpace) {
+    EXPECT_EQ(parse({ "--ratio", " 1.5" }), CSUGGEST_ERR_INVALID);
+    EXPECT_EQ(parse({ "--ratio", "1.5 " }), CSUGGEST_ERR_INVALID);
+}
+
+/* strtod accepts "nan"/"inf" and hex floats ("0x1p4"); a DOUBLE option
+ * takes a finite decimal number, so all of those are invalid. */
+TEST_F(ParseTest, BadDoubleNanInf) {
+    EXPECT_EQ(parse({ "--ratio", "nan" }), CSUGGEST_ERR_INVALID);
+    EXPECT_EQ(parse({ "--ratio", "NaN" }), CSUGGEST_ERR_INVALID);
+    EXPECT_EQ(parse({ "--ratio", "inf" }), CSUGGEST_ERR_INVALID);
+    EXPECT_EQ(parse({ "--ratio", "-inf" }), CSUGGEST_ERR_INVALID);
+    EXPECT_EQ(parse({ "--ratio", "infinity" }), CSUGGEST_ERR_INVALID);
+}
+
+TEST_F(ParseTest, BadDoubleHexFloat) {
+    EXPECT_EQ(parse({ "--ratio", "0x1p4" }), CSUGGEST_ERR_INVALID);
+    EXPECT_EQ(parse({ "--ratio", "0X1P4" }), CSUGGEST_ERR_INVALID);
+    EXPECT_EQ(parse({ "--ratio", "-0x1p4" }), CSUGGEST_ERR_INVALID);
+}
+
 TEST_F(ParseTest, BadChoice) {
     EXPECT_EQ(parse({ "--mode", "bogus" }), CSUGGEST_ERR_INVALID);
     EXPECT_EQ(csuggest_error_arg(st_), 2);
@@ -280,6 +309,67 @@ TEST(ParseBogusType, InvalidTypeRejected) {
                      const_cast<char *>("x") };
     EXPECT_EQ(csuggest_parse(st, 3, argv), CSUGGEST_ERR_INVALID);
     csuggest_state_free(st);
+}
+
+/* A required option on a command deeper than the old 64-command path cap
+ * must still be enforced. The chain is built bottom-up so each copy
+ * carries the next link. */
+TEST(ParseDeepTree, RequiredPastDepthCap) {
+    static const char *req_val = nullptr;
+    static char names[72][8];
+    static csuggest_cmd cmds[72];
+    static csuggest_cmd subs[72][1];
+    static csuggest_cmd root_subs[1];
+    static const csuggest_option leaf_opts[] = {
+        { 0, "req", "VAL", "Required", CSUGGEST_STRING, &req_val, nullptr,
+          CSUGGEST_COMPLETE_NONE, nullptr, nullptr, CSUGGEST_OPT_REQUIRED },
+    };
+    csuggest_cmd root = { "tool", "Tool", nullptr, nullptr, 0,
+                          root_subs, 1, nullptr, nullptr, 0 };
+    int i;
+    for (i = 0; i < 72; i++) {
+        std::snprintf(names[i], sizeof(names[i]), "c%02d", i);
+        cmds[i] = csuggest_cmd{ names[i], "node", nullptr, nullptr, 0,
+                                nullptr, 0, nullptr, nullptr, 0 };
+    }
+    cmds[71].options = leaf_opts;
+    cmds[71].option_count = 1;
+    for (i = 70; i >= 0; i--) {
+        cmds[i].subcommands = subs[i];
+        cmds[i].subcommand_count = 1;
+        subs[i][0] = cmds[i + 1];
+    }
+    root_subs[0] = cmds[0];
+
+    req_val = nullptr;
+    {
+        csuggest_state *st = csuggest_state_new(&root, nullptr);
+        ASSERT_NE(st, nullptr);
+        std::vector<char *> argv;
+        argv.push_back(const_cast<char *>("tool"));
+        for (i = 0; i < 72; i++)
+            argv.push_back(names[i]);
+        EXPECT_EQ(csuggest_parse(st, static_cast<int>(argv.size()),
+                                 argv.data()),
+                  CSUGGEST_ERR_MISSING);
+        EXPECT_EQ(csuggest_error(st), CSUGGEST_ERR_MISSING);
+        csuggest_state_free(st);
+    }
+    {
+        csuggest_state *st = csuggest_state_new(&root, nullptr);
+        ASSERT_NE(st, nullptr);
+        std::vector<char *> argv;
+        argv.push_back(const_cast<char *>("tool"));
+        for (i = 0; i < 72; i++)
+            argv.push_back(names[i]);
+        argv.push_back(const_cast<char *>("--req"));
+        argv.push_back(const_cast<char *>("deep"));
+        ASSERT_EQ(csuggest_parse(st, static_cast<int>(argv.size()),
+                                 argv.data()),
+                  CSUGGEST_OK);
+        EXPECT_STREQ(req_val, "deep");
+        csuggest_state_free(st);
+    }
 }
 
 TEST_F(ParseTest, EmptyStringValueOk) {
@@ -368,6 +458,24 @@ TEST_F(ParseTest, RequiredMissing) {
 TEST_F(ParseTest, RequiredProvided) {
     ASSERT_EQ(parse({ "run", "--req", "v" }), CSUGGEST_OK);
     EXPECT_STREQ(g_req, "v");
+}
+
+/* A state parsed twice forgets the first parse's CLI layer: a required
+ * option missing from the second argv is missing, and a MULTI option
+ * starts fresh (the caller resets the list, as it owns it). */
+TEST_F(ParseTest, ReparseForgetsCliLayer) {
+    ASSERT_EQ(parse({ "run", "--req", "x", "-t", "a", "-t", "b" }),
+              CSUGGEST_OK);
+    EXPECT_EQ(g_tags.count, 2);
+    EXPECT_EQ(parse({ "run" }), CSUGGEST_ERR_MISSING);
+    EXPECT_EQ(csuggest_error(st_), CSUGGEST_ERR_MISSING);
+    ASSERT_NE(csuggest_error_token(st_), nullptr);
+    EXPECT_STREQ(csuggest_error_token(st_), "req");
+    g_tags.count = 0;
+    ASSERT_EQ(parse({ "run", "--req", "y", "-t", "c" }), CSUGGEST_OK);
+    EXPECT_EQ(g_tags.count, 1);
+    EXPECT_STREQ(g_tags.items[0], "c");
+    EXPECT_STREQ(g_req, "y");
 }
 
 TEST_F(ParseTest, HelpLong) {
@@ -487,6 +595,21 @@ TEST_F(ParseTest, PrintErrorText) {
     buf[got] = '\0';
     fclose(fp);
     EXPECT_STREQ(buf, "tool: error: unknown option '--nope'\n");
+}
+
+/* A bare "-" is not an option token (the parser treats it as a
+ * non-option), so the error must call it a command, not an option. */
+TEST_F(ParseTest, LoneDashErrorSaysCommand) {
+    FILE *fp = tmpfile();
+    ASSERT_NE(fp, nullptr);
+    ASSERT_EQ(parse({ "-" }), CSUGGEST_ERR_UNKNOWN);
+    ASSERT_GT(csuggest_print_error(st_, fp), 0);
+    char buf[1024];
+    rewind(fp);
+    size_t got = fread(buf, 1, sizeof(buf) - 1, fp);
+    buf[got] = '\0';
+    fclose(fp);
+    EXPECT_STREQ(buf, "tool: error: unknown command '-'\n");
 }
 
 TEST_F(ParseTest, Strerror) {

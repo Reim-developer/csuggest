@@ -1,6 +1,8 @@
 #include <csuggest/parse.h>
 
+#include <ctype.h>
 #include <errno.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -204,6 +206,11 @@ int csu_parse_long(const char *s, long *out) {
     long v;
     if (!s || *s == '\0')
         return CSUGGEST_ERR_INVALID;
+    /* strtol skips leading whitespace, but a value with a leading space
+     * is not a clean integer: reject it so " 42" and "42 " are treated
+     * alike (both invalid). */
+    if (isspace((unsigned char)*s))
+        return CSUGGEST_ERR_INVALID;
     errno = 0;
     v = strtol(s, &end, 10);
     if (errno == ERANGE || end == s || *end != '\0')
@@ -215,11 +222,25 @@ int csu_parse_long(const char *s, long *out) {
 int csu_parse_double(const char *s, double *out) {
     char *end = NULL;
     double v;
+    const char *p;
     if (!s || *s == '\0')
+        return CSUGGEST_ERR_INVALID;
+    /* As above: strtod skips leading whitespace; reject it. */
+    if (isspace((unsigned char)*s))
+        return CSUGGEST_ERR_INVALID;
+    /* strtod accepts hex floats ("0x1p4") and the words "nan"/"inf", none
+     * of which is a decimal number a CLI user means. Reject them so a
+     * DOUBLE value is always a finite decimal. */
+    p = s;
+    if (*p == '+' || *p == '-')
+        p++;
+    if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X'))
         return CSUGGEST_ERR_INVALID;
     errno = 0;
     v = strtod(s, &end);
     if (errno == ERANGE || end == s || *end != '\0')
+        return CSUGGEST_ERR_INVALID;
+    if (!isfinite(v))
         return CSUGGEST_ERR_INVALID;
     *out = v;
     return CSUGGEST_OK;
@@ -488,12 +509,57 @@ static int apply_option(csuggest_state *st, int argc, char **argv, int *i,
     return CSUGGEST_OK;
 }
 
-#define CSUGGEST_MAX_DEPTH 64
+/* 1 when `target` is `node` or in the subtree rooted at `node`. */
+static int csu_tree_contains(const csuggest_cmd *node,
+                             const csuggest_cmd *target) {
+    int i;
+    if (!node || !target)
+        return 0;
+    if (node == target)
+        return 1;
+    for (i = 0; i < node->subcommand_count; i++) {
+        if (csu_tree_contains(&node->subcommands[i], target))
+            return 1;
+    }
+    return 0;
+}
+
+/* Check required options on the path from `cmd` to `matched` (inclusive).
+ * Returns CSUGGEST_OK, or CSUGGEST_ERR_MISSING with the state's error set
+ * to the first missing required option. The walk is recursive, so unlike
+ * a fixed-size path array it has no depth cliff: a required option on a
+ * command 100 levels deep is enforced just like one on the root. */
+static int check_required(csuggest_state *st, const csuggest_cmd *cmd,
+                          const csuggest_cmd *matched) {
+    int k;
+    for (k = 0; k < cmd->option_count; k++) {
+        const csuggest_option *opt = &cmd->options[k];
+        int flat;
+        if (!(opt->flags & CSUGGEST_OPT_REQUIRED))
+            continue;
+        flat = csu_flat_index(st->root, cmd, k);
+        if (flat < 0)
+            continue; /* option not in the tree: cannot verify */
+        if (csu_is_set(st, flat))
+            continue;
+        set_error(st, CSUGGEST_ERR_MISSING, -1, opt->long_name);
+        return CSUGGEST_ERR_MISSING;
+    }
+    if (cmd == matched)
+        return CSUGGEST_OK;
+    {
+        int i;
+        for (i = 0; i < cmd->subcommand_count; i++) {
+            const csuggest_cmd *sub = &cmd->subcommands[i];
+            if (csu_tree_contains(sub, matched))
+                return check_required(st, sub, matched);
+        }
+    }
+    return CSUGGEST_OK;
+}
 
 int csuggest_parse(csuggest_state *st, int argc, char **argv) {
     const csuggest_cmd *cmd;
-    const csuggest_cmd *path[CSUGGEST_MAX_DEPTH];
-    int depth = 0;
     int end_opts = 0;
     int i;
 
@@ -509,7 +575,24 @@ int csuggest_parse(csuggest_state *st, int argc, char **argv) {
     st->error_arg = -1;
     st->error_token = NULL;
     st->pos_argc = 0;
-    path[depth++] = cmd;
+    /* A state may be parsed again with a new argv. The CLI layer is this
+     * parse's: forget what a previous parse set, so a required option is
+     * not satisfied by stale tracking and a MULTI list does not look
+     * already-set by the CLI. File (1) and env (2) layers are kept: they
+     * were loaded before this parse and still apply. Caller-owned dests
+     * (including a MULTI list's count) are the caller's to reset between
+     * parses. */
+    if (st->set && st->source) {
+        int cap = st->set_cap < st->source_cap ? st->set_cap
+                                               : st->source_cap;
+        int k;
+        for (k = 0; k < cap; k++) {
+            if (st->source[k] == 3) {
+                st->set[k] = 0;
+                st->source[k] = 0;
+            }
+        }
+    }
 
     for (i = 1; i < argc; i++) {
         char *tok = argv[i];
@@ -589,8 +672,6 @@ int csuggest_parse(csuggest_state *st, int argc, char **argv) {
             if (sub) {
                 cmd = sub;
                 st->matched = cmd;
-                if (depth < CSUGGEST_MAX_DEPTH)
-                    path[depth++] = cmd;
                 continue;
             }
             /* A command with subcommands takes no positionals: an
@@ -611,24 +692,9 @@ int csuggest_parse(csuggest_state *st, int argc, char **argv) {
 
     /* Required options along the matched path. */
     {
-        int d;
-        for (d = 0; d < depth; d++) {
-            const csuggest_cmd *c = path[d];
-            int k;
-            for (k = 0; k < c->option_count; k++) {
-                const csuggest_option *opt = &c->options[k];
-                int flat;
-                if (!(opt->flags & CSUGGEST_OPT_REQUIRED))
-                    continue;
-                flat = csu_flat_index(st->root, c, k);
-                if (flat < 0)
-                    continue; /* option not in the tree: cannot verify */
-                if (csu_is_set(st, flat))
-                    continue;
-                set_error(st, CSUGGEST_ERR_MISSING, -1, opt->long_name);
-                return CSUGGEST_ERR_MISSING;
-            }
-        }
+        int rc = check_required(st, st->root, st->matched);
+        if (rc != CSUGGEST_OK)
+            return rc;
     }
 
     return CSUGGEST_OK;
