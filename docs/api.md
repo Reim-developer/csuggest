@@ -103,7 +103,7 @@ to a borrowed string. Return the count, or a negative error.
 | `csuggest_complete_kind complete` | How to complete the value |
 | `csuggest_completer completer` | For `CSUGGEST_COMPLETE_CUSTOM` |
 | `void *completer_ctx` | Caller-owned context; never freed by the library |
-| `int flags` | `CSUGGEST_OPT_REQUIRED`, `CSUGGEST_OPT_HIDDEN` |
+| `int flags` | `CSUGGEST_OPT_REQUIRED`, `CSUGGEST_OPT_HIDDEN`, `CSUGGEST_OPT_HIDE_DEFAULT` (help omits the `[default: X]` suffix; use when the initial value is a sentinel, not a meaningful default) |
 
 ### `csuggest_cmd`
 

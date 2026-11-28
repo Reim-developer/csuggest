@@ -48,6 +48,10 @@ typedef enum csuggest_complete_kind {
 enum {
     CSUGGEST_OPT_REQUIRED = 1 << 0,
     CSUGGEST_OPT_HIDDEN   = 1 << 1,
+    /* Help omits the "[default: X]" suffix for this option. Use it when
+     * the dest's initial value is a sentinel (e.g. -1 for "unset") rather
+     * than a meaningful default. */
+    CSUGGEST_OPT_HIDE_DEFAULT = 1 << 2,
 };
 
 enum {
