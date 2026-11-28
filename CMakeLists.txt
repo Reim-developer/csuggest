@@ -70,6 +70,10 @@ if(CSUGGEST_BUILD_TESTS)
     else()
         target_compile_options(csuggest_tests PRIVATE -Wall -Wextra -Werror)
     endif()
+    if(MSVC)
+        # tmpfile/fopen are ISO C; MSVC deprecates them as C4996.
+        target_compile_definitions(csuggest_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
 
     include(GoogleTest)
     gtest_discover_tests(csuggest_tests)
