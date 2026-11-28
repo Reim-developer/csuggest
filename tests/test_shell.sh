@@ -39,30 +39,30 @@ COMP_WORDS=(deploy "")
 COMP_CWORD=1
 COMPREPLY=()
 _deploy
-expect_contains "bash subcommand prod" "prod" "${COMPREPLY[*]}"
-expect_contains "bash subcommand staging" "staging" "${COMPREPLY[*]}"
+expect_contains "bash subcommand prod" "prod" "${COMPREPLY[*]:-}"
+expect_contains "bash subcommand staging" "staging" "${COMPREPLY[*]:-}"
 
 COMP_WORDS=(deploy prod --region "")
 COMP_CWORD=3
 COMPREPLY=()
 _deploy
-expect_contains "bash region us" "us" "${COMPREPLY[*]}"
-expect_contains "bash region eu" "eu" "${COMPREPLY[*]}"
-expect_contains "bash region asia" "asia" "${COMPREPLY[*]}"
+expect_contains "bash region us" "us" "${COMPREPLY[*]:-}"
+expect_contains "bash region eu" "eu" "${COMPREPLY[*]:-}"
+expect_contains "bash region asia" "asia" "${COMPREPLY[*]:-}"
 
 COMP_WORDS=(deploy prod --tag "v1.4")
 COMP_CWORD=3
 COMPREPLY=()
 _deploy
-expect_contains "bash tag v1.4.0" "v1.4.0" "${COMPREPLY[*]}"
-expect_contains "bash tag v1.4.1" "v1.4.1" "${COMPREPLY[*]}"
+expect_contains "bash tag v1.4.0" "v1.4.0" "${COMPREPLY[*]:-}"
+expect_contains "bash tag v1.4.1" "v1.4.1" "${COMPREPLY[*]:-}"
 
 COMP_WORDS=(deploy prod "--")
 COMP_CWORD=2
 COMPREPLY=()
 _deploy
-expect_contains "bash flag --region" "--region" "${COMPREPLY[*]}"
-expect_contains "bash flag --verbose (global)" "--verbose" "${COMPREPLY[*]}"
+expect_contains "bash flag --region" "--region" "${COMPREPLY[*]:-}"
+expect_contains "bash flag --verbose (global)" "--verbose" "${COMPREPLY[*]:-}"
 rm -f "$gen"
 
 # ---- deploy error paths (regression) ----

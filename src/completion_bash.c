@@ -25,7 +25,7 @@ int csu_emit_bash(const csuggest_cmd *root, FILE *out) {
     if (csu_emit(out, &total, "    local out\n") != 0)
         return CSUGGEST_ERR_IO;
     if (csu_emitf(out, &total,
-                  "    out=\"$(%s __complete \"${words[@]}\" \"$cur\" 2>/dev/null)\"\n",
+                  "    out=\"$(%s __complete \"${words[@]:-}\" \"$cur\" 2>/dev/null)\"\n",
                   prog) != 0)
         return CSUGGEST_ERR_IO;
     if (csu_emit(out, &total, "    [ -n \"$out\" ] || return 0\n") != 0)
