@@ -101,13 +101,15 @@ static const csuggest_cmd staging_cmd = {
     .flags = 0,
 };
 
+static const csuggest_cmd root_subcommands[] = { prod_cmd, staging_cmd };
+
 static const csuggest_cmd root_cmd = {
     .name = "deploy",
     .help = "Deploy the service",
     .description = "Builds the image and rolls it out.",
     .options = global_options,
     .option_count = 2,
-    .subcommands = (const csuggest_cmd[]){ prod_cmd, staging_cmd },
+    .subcommands = root_subcommands,
     .subcommand_count = 2,
     .handler = NULL,
     .ctx = NULL,
