@@ -1,9 +1,18 @@
 cmake_minimum_required(VERSION 3.16)
 project(csuggest VERSION 0.1.0 LANGUAGES C CXX)
 
+include(cmake/embed_templates.cmake)
+csu_embed_templates(${CMAKE_CURRENT_BINARY_DIR}/csu_templates.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/templates/bash.tmpl
+    ${CMAKE_CURRENT_SOURCE_DIR}/templates/powershell.tmpl
+    ${CMAKE_CURRENT_SOURCE_DIR}/templates/zsh_header.tmpl
+    ${CMAKE_CURRENT_SOURCE_DIR}/templates/zsh_footer.tmpl
+    ${CMAKE_CURRENT_SOURCE_DIR}/templates/fish_header.tmpl)
+
 add_library(csuggest src/error.c src/parse.c src/state.c src/help.c
     src/config.c src/completion.c src/completion_bash.c src/completion_zsh.c
-    src/completion_fish.c src/completion_powershell.c)
+    src/completion_fish.c src/completion_powershell.c src/template.c
+    ${CMAKE_CURRENT_BINARY_DIR}/csu_templates.c)
 target_include_directories(csuggest PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
@@ -47,6 +56,7 @@ if(CSUGGEST_BUILD_TESTS)
     FetchContent_Declare(
         googletest
         URL https://github.com/google/googletest/archive/refs/tags/v1.14.0.zip
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     )
     # For Windows: prevent overriding the parent project's compiler/linker settings.
     set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
