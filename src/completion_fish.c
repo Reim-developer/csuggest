@@ -22,6 +22,71 @@ static int fish_escape(FILE *out, int *total, const char *s) {
     return 0;
 }
 
+/* Escape one item of a `complete -a` list for a DOUBLE-quoted argument:
+ * the file text is unescaped once by fish's double-quote parser and once
+ * by the -a list parser (which parses the value as fish tokens, so a
+ * bare quote, paren, brace, wildcard or `$` in the value is a syntax
+ * error or an expansion). Every character the second parse must see
+ * escaped therefore needs two backslashes in the file: a space becomes
+ * `\ ` in the value (file `\\ `), a backslash becomes `\\` in the value
+ * (file `\\\\`), `"` becomes `\"` in the value (file `\\"`), and so on
+ * for `$`, `'`, `(`, `)`, `{`, `}`, `*`, `?`. A literal `\t`
+ * (backslash-t, two characters) written in the file survives both levels
+ * and is the description separator the -a parser recognizes; a real tab
+ * byte is just an item separator, so it must never appear here. */
+static int fish_escape_dq_arg(FILE *out, int *total, const char *s) {
+    const char *esc;
+    for (; *s; s++) {
+        switch (*s) {
+        case '\\':
+            esc = "\\\\\\\\";
+            break;
+        case ' ':
+        case '\t':
+            esc = "\\\\ ";
+            break;
+        case '"':
+            esc = "\\\\\"";
+            break;
+        case '$':
+            esc = "\\\\$";
+            break;
+        case '\'':
+            esc = "\\\\'";
+            break;
+        case '(':
+            esc = "\\\\(";
+            break;
+        case ')':
+            esc = "\\\\)";
+            break;
+        case '{':
+            esc = "\\\\{";
+            break;
+        case '}':
+            esc = "\\\\}";
+            break;
+        case '*':
+            esc = "\\\\*";
+            break;
+        case '?':
+            esc = "\\\\?";
+            break;
+        default:
+            esc = NULL;
+            break;
+        }
+        if (esc) {
+            if (csu_emit(out, total, esc) != 0)
+                return -1;
+        } else {
+            if (csu_emitf(out, total, "%c", *s) != 0)
+                return -1;
+        }
+    }
+    return 0;
+}
+
 /* Build the -n condition for `cmd` into buf. Returns 0 when a condition
  * applies, 1 when no condition is needed. `for_list` selects the condition
  * for the subcommand-listing line (root: __fish_use_subcommand). */
@@ -115,19 +180,28 @@ static int emit_fish_option(FILE *out, int *total, const csuggest_cmd *root,
         if (csu_emitf(out, total, " -l %s", opt->long_name) != 0)
             return -1;
     }
+    /* A value-taking option requires its parameter: without -r, fish only
+     * offers the -a list attached (--opt=value) and completes the next
+     * word (--opt <TAB>) with files instead. */
+    if (csu_takes_value(opt)) {
+        if (csu_emit(out, total, " -r") != 0)
+            return -1;
+    }
     switch (opt->complete) {
     case CSUGGEST_COMPLETE_CHOICE: {
         int j;
         if (opt->choices) {
-            if (csu_emit(out, total, " -a '") != 0)
+            if (csu_emit(out, total, " -a \"") != 0)
                 return -1;
             for (j = 0; opt->choices[j]; j++) {
                 if (j > 0 && csu_emit(out, total, " ") != 0)
                     return -1;
-                if (csu_emit(out, total, opt->choices[j]) != 0)
+                /* Choices are data: escape them, or a space, quote or
+                 * paren in a choice splits it or breaks the parsing. */
+                if (fish_escape_dq_arg(out, total, opt->choices[j]) != 0)
                     return -1;
             }
-            if (csu_emit(out, total, "'") != 0)
+            if (csu_emit(out, total, "\"") != 0)
                 return -1;
         }
         if (csu_emit(out, total, " -f") != 0)
@@ -206,7 +280,7 @@ static int emit_fish_cmd(FILE *out, int *total, const csuggest_cmd *root,
             if (csu_emit(out, total, "'") != 0)
                 return -1;
         }
-        if (csu_emit(out, total, " -a '") != 0)
+        if (csu_emit(out, total, " -a \"") != 0)
             return -1;
         first = 1;
         for (i = 0; i < cmd->subcommand_count; i++) {
@@ -216,16 +290,22 @@ static int emit_fish_cmd(FILE *out, int *total, const csuggest_cmd *root,
             if (!first && csu_emit(out, total, " ") != 0)
                 return -1;
             first = 0;
-            if (csu_emit(out, total, sub->name) != 0)
+            /* The -a list is double-quoted and the description separator
+             * is a literal `\t` (backslash-t): fish's -a parser only
+             * recognizes that two-character sequence as a description
+             * separator, and a real tab byte is just an item separator
+             * (the old format offered the description words as bogus
+             * candidates). */
+            if (fish_escape_dq_arg(out, total, sub->name) != 0)
                 return -1;
             if (sub->help) {
-                if (csu_emit(out, total, "\t") != 0)
+                if (csu_emit(out, total, "\\t") != 0)
                     return -1;
-                if (fish_escape(out, total, sub->help) != 0)
+                if (fish_escape_dq_arg(out, total, sub->help) != 0)
                     return -1;
             }
         }
-        if (csu_emit(out, total, "'\n") != 0)
+        if (csu_emit(out, total, "\"\n") != 0)
             return -1;
     }
     has_cond = fish_condition(root, cmd, 0, cond, sizeof(cond)) == 0;
