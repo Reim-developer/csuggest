@@ -75,15 +75,33 @@ const csuggest_cmd g_root_cmd = {
 
 const char *kConfigPath = "csuggest_test_tmp.conf";
 
+/* Portable setenv/unsetenv: POSIX on Linux/macOS, _putenv_s on Windows. */
+#ifdef _WIN32
+static void test_setenv(const char *name, const char *value) {
+    _putenv_s(name, value);
+}
+static void test_unsetenv(const char *name) {
+    /* _putenv_s with an empty value deletes the variable. */
+    _putenv_s(name, "");
+}
+#else
+static void test_setenv(const char *name, const char *value) {
+    setenv(name, value, 1);
+}
+static void test_unsetenv(const char *name) {
+    unsetenv(name);
+}
+#endif
+
 void clear_env() {
-    unsetenv("TOOL_MODE");
-    unsetenv("TOOL_COUNT");
-    unsetenv("TOOL_VERBOSE");
-    unsetenv("TOOL_RATIO");
-    unsetenv("TOOL_RUN_OUTPUT");
-    unsetenv("TOOL_RUN_TAG");
-    unsetenv("TOOL_RUN_DIR");
-    unsetenv("TOOL_BOGUS");
+    test_unsetenv("TOOL_MODE");
+    test_unsetenv("TOOL_COUNT");
+    test_unsetenv("TOOL_VERBOSE");
+    test_unsetenv("TOOL_RATIO");
+    test_unsetenv("TOOL_RUN_OUTPUT");
+    test_unsetenv("TOOL_RUN_TAG");
+    test_unsetenv("TOOL_RUN_DIR");
+    test_unsetenv("TOOL_BOGUS");
 }
 
 bool write_config(const char *content) {
@@ -323,8 +341,8 @@ TEST_F(ConfigTest, FileDirectoryIsIoError) {
 }
 
 TEST_F(ConfigTest, EnvBasic) {
-    setenv("TOOL_MODE", "slow", 1);
-    setenv("TOOL_COUNT", "3", 1);
+    test_setenv("TOOL_MODE", "slow");
+    test_setenv("TOOL_COUNT", "3");
     ASSERT_EQ(csuggest_load_env(st_, "TOOL"), CSUGGEST_OK);
     EXPECT_STREQ(g_mode, "slow");
     EXPECT_EQ(g_count, 3);
@@ -332,59 +350,59 @@ TEST_F(ConfigTest, EnvBasic) {
 }
 
 TEST_F(ConfigTest, EnvSubcommand) {
-    setenv("TOOL_RUN_OUTPUT", "out.txt", 1);
+    test_setenv("TOOL_RUN_OUTPUT", "out.txt");
     ASSERT_EQ(csuggest_load_env(st_, "TOOL"), CSUGGEST_OK);
     EXPECT_STREQ(g_outfile, "out.txt");
 }
 
 TEST_F(ConfigTest, EnvDir) {
-    setenv("TOOL_RUN_DIR", "/tmp", 1);
+    test_setenv("TOOL_RUN_DIR", "/tmp");
     ASSERT_EQ(csuggest_load_env(st_, "TOOL"), CSUGGEST_OK);
     ASSERT_NE(g_dir, nullptr);
     EXPECT_STREQ(g_dir, "/tmp");
 }
 
 TEST_F(ConfigTest, EnvFlagOne) {
-    setenv("TOOL_VERBOSE", "1", 1);
+    test_setenv("TOOL_VERBOSE", "1");
     ASSERT_EQ(csuggest_load_env(st_, "TOOL"), CSUGGEST_OK);
     EXPECT_EQ(g_verbose, 1);
 }
 
 TEST_F(ConfigTest, EnvFlagZeroLeavesUnset) {
-    setenv("TOOL_VERBOSE", "0", 1);
+    test_setenv("TOOL_VERBOSE", "0");
     ASSERT_EQ(csuggest_load_env(st_, "TOOL"), CSUGGEST_OK);
     EXPECT_EQ(g_verbose, 0);
     EXPECT_TRUE(line_has(show_config(), "--verbose", "0", "default"));
 }
 
 TEST_F(ConfigTest, EnvBadInt) {
-    setenv("TOOL_COUNT", "12x", 1);
+    test_setenv("TOOL_COUNT", "12x");
     EXPECT_EQ(csuggest_load_env(st_, "TOOL"), CSUGGEST_ERR_INVALID);
     ASSERT_NE(csuggest_error_token(st_), nullptr);
     EXPECT_STREQ(csuggest_error_token(st_), "count");
 }
 
 TEST_F(ConfigTest, EnvFlagBadValue) {
-    setenv("TOOL_VERBOSE", "maybe", 1);
+    test_setenv("TOOL_VERBOSE", "maybe");
     EXPECT_EQ(csuggest_load_env(st_, "TOOL"), CSUGGEST_ERR_INVALID);
 }
 
 TEST_F(ConfigTest, EnvUnknownIgnored) {
-    setenv("TOOL_BOGUS", "1", 1);
+    test_setenv("TOOL_BOGUS", "1");
     EXPECT_EQ(csuggest_load_env(st_, "TOOL"), CSUGGEST_OK);
 }
 
 TEST_F(ConfigTest, PrecedenceFileEnv) {
     ASSERT_TRUE(write_config("mode = slow\n"));
     ASSERT_EQ(csuggest_load_file(st_, kConfigPath), CSUGGEST_OK);
-    setenv("TOOL_MODE", "fast", 1);
+    test_setenv("TOOL_MODE", "fast");
     ASSERT_EQ(csuggest_load_env(st_, "TOOL"), CSUGGEST_OK);
     EXPECT_STREQ(g_mode, "fast");
     EXPECT_TRUE(line_has(show_config(), "--mode", "fast", "env"));
 }
 
 TEST_F(ConfigTest, PrecedenceEnvCli) {
-    setenv("TOOL_MODE", "slow", 1);
+    test_setenv("TOOL_MODE", "slow");
     ASSERT_EQ(csuggest_load_env(st_, "TOOL"), CSUGGEST_OK);
     ASSERT_EQ(parse({ "--mode", "fast" }), CSUGGEST_OK);
     EXPECT_STREQ(g_mode, "fast");
@@ -402,7 +420,7 @@ TEST_F(ConfigTest, PrecedenceFileCli) {
 TEST_F(ConfigTest, MultiEnvOverridesFile) {
     ASSERT_TRUE(write_config("[run]\ntag = a\n"));
     ASSERT_EQ(csuggest_load_file(st_, kConfigPath), CSUGGEST_OK);
-    setenv("TOOL_RUN_TAG", "c", 1);
+    test_setenv("TOOL_RUN_TAG", "c");
     ASSERT_EQ(csuggest_load_env(st_, "TOOL"), CSUGGEST_OK);
     EXPECT_EQ(g_tags.count, 1);
     EXPECT_STREQ(g_tags.items[0], "c");
@@ -428,7 +446,7 @@ TEST_F(ConfigTest, ShowConfig) {
     ASSERT_TRUE(write_config("mode = slow\ncount = 7\n"
                              "[run]\noutput = out.txt\n"));
     ASSERT_EQ(csuggest_load_file(st_, kConfigPath), CSUGGEST_OK);
-    setenv("TOOL_COUNT", "9", 1);
+    test_setenv("TOOL_COUNT", "9");
     ASSERT_EQ(csuggest_load_env(st_, "TOOL"), CSUGGEST_OK);
     ASSERT_EQ(parse({ "run", "--req", "x", "--mode", "fast" }), CSUGGEST_OK);
     FILE *fp = tmpfile();
