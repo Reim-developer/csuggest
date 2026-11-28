@@ -237,7 +237,7 @@ int csuggest_complete(const csuggest_cmd *root, char *const *words,
         if (rc != CSUGGEST_OK)
             return rc;
     } else if (!end_opts && current[0] == '-' && current[1] == '-') {
-        char *eq = strchr(current, '=');
+        const char *eq = strchr(current, '=');
         if (eq) {
             /* Complete the value after "--name=". */
             size_t name_len = (size_t)(eq - (current + 2));
