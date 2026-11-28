@@ -198,6 +198,23 @@ TEST_F(ConfigTest, FileBasic) {
     EXPECT_TRUE(line_has(show_config(), "--count", "7", "file"));
 }
 
+/* A UTF-8 byte-order mark at the start of the file (written by Windows
+ * editors) must not break the first section or key. */
+TEST_F(ConfigTest, FileUtf8BomBeforeSection) {
+    ASSERT_TRUE(write_config("\xEF\xBB\xBF"
+                             "[run]\noutput = bom.txt\n"));
+    ASSERT_EQ(csuggest_load_file(st_, kConfigPath), CSUGGEST_OK);
+    ASSERT_NE(g_outfile, nullptr);
+    EXPECT_STREQ(g_outfile, "bom.txt");
+}
+
+TEST_F(ConfigTest, FileUtf8BomBeforeKey) {
+    ASSERT_TRUE(write_config("\xEF\xBB\xBF"
+                             "mode = slow\n"));
+    ASSERT_EQ(csuggest_load_file(st_, kConfigPath), CSUGGEST_OK);
+    EXPECT_STREQ(g_mode, "slow");
+}
+
 TEST_F(ConfigTest, FileSection) {
     ASSERT_TRUE(write_config("[run]\noutput = out.txt\n"));
     ASSERT_EQ(csuggest_load_file(st_, kConfigPath), CSUGGEST_OK);

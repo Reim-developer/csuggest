@@ -80,6 +80,7 @@ int csuggest_load_file(csuggest_state *st, const char *path) {
     FILE *fp;
     char line[CSUGGEST_CONFIG_LINE];
     const csuggest_cmd *section = NULL;
+    int first = 1;
 
     if (!st || !st->root || !path)
         return CSUGGEST_ERR_INVALID;
@@ -90,7 +91,7 @@ int csuggest_load_file(csuggest_state *st, const char *path) {
         return fail_with(NULL, st, CSUGGEST_ERR_IO, path);
     }
     while (fgets(line, sizeof(line), fp)) {
-        size_t rawlen = strlen(line);
+        size_t rawlen;
         char *s;
         char *eq;
         char *key;
@@ -98,6 +99,17 @@ int csuggest_load_file(csuggest_state *st, const char *path) {
         const csuggest_cmd *cmd;
         const csuggest_option *opt;
         int rc;
+        if (first) {
+            first = 0;
+            /* A UTF-8 byte-order mark at the start of the file (written
+             * by Windows editors) is not config syntax: skip it so the
+             * first section or key still parses. */
+            if ((unsigned char)line[0] == 0xEF &&
+                (unsigned char)line[1] == 0xBB &&
+                (unsigned char)line[2] == 0xBF)
+                memmove(line, line + 3, strlen(line + 3) + 1);
+        }
+        rawlen = strlen(line);
         if (rawlen > 0 && line[rawlen - 1] != '\n' && !feof(fp)) {
             /* Line continues past the buffer: discard the rest. */
             char drain[256];
