@@ -143,18 +143,35 @@ const csuggest_cmd *csu_find_sub(const csuggest_cmd *cmd, const char *name,
     return NULL;
 }
 
-const csuggest_option *csu_find_long_scoped(const csuggest_cmd *root,
-                                            const csuggest_cmd *cmd,
-                                            const char *name, size_t len,
-                                            const csuggest_cmd **owner_out) {
-    const csuggest_option *opt = csu_find_long(cmd, name, len);
+/* Finder: return the option matching the key in `cmd`, or NULL. The
+ * key is a long name (len bytes) or a one-character short name
+ * (len == 1). `csu_find_long` already has this shape; `csu_find_short`
+ * is adapted by find_short_key below. */
+typedef const csuggest_option *(*csu_option_finder)(
+    const csuggest_cmd *cmd, const char *name, size_t len);
+
+static const csuggest_option *find_short_key(const csuggest_cmd *cmd,
+                                             const char *name, size_t len) {
+    if (len != 1)
+        return NULL;
+    return csu_find_short(cmd, name[0]);
+}
+
+/* Scoped lookup: `cmd` first, then the root command (global options).
+ * Sets *owner_out to the command that owns the option, when non-NULL. */
+static const csuggest_option *csu_find_scoped(const csuggest_cmd *root,
+                                              const csuggest_cmd *cmd,
+                                              csu_option_finder find,
+                                              const char *name, size_t len,
+                                              const csuggest_cmd **owner_out) {
+    const csuggest_option *opt = find(cmd, name, len);
     if (opt) {
         if (owner_out)
             *owner_out = cmd;
         return opt;
     }
     if (cmd != root) {
-        opt = csu_find_long(root, name, len);
+        opt = find(root, name, len);
         if (opt) {
             if (owner_out)
                 *owner_out = root;
@@ -164,24 +181,18 @@ const csuggest_option *csu_find_long_scoped(const csuggest_cmd *root,
     return NULL;
 }
 
+const csuggest_option *csu_find_long_scoped(const csuggest_cmd *root,
+                                            const csuggest_cmd *cmd,
+                                            const char *name, size_t len,
+                                            const csuggest_cmd **owner_out) {
+    return csu_find_scoped(root, cmd, csu_find_long, name, len, owner_out);
+}
+
 const csuggest_option *csu_find_short_scoped(const csuggest_cmd *root,
                                              const csuggest_cmd *cmd, char c,
                                              const csuggest_cmd **owner_out) {
-    const csuggest_option *opt = csu_find_short(cmd, c);
-    if (opt) {
-        if (owner_out)
-            *owner_out = cmd;
-        return opt;
-    }
-    if (cmd != root) {
-        opt = csu_find_short(root, c);
-        if (opt) {
-            if (owner_out)
-                *owner_out = root;
-            return opt;
-        }
-    }
-    return NULL;
+    const char name[2] = { c, '\0' };
+    return csu_find_scoped(root, cmd, find_short_key, name, 1, owner_out);
 }
 
 /* ------------------------------------------------------------------ */
@@ -236,10 +247,145 @@ int csu_iequals(const char *a, const char *b) {
 /* Value assignment                                                    */
 /* ------------------------------------------------------------------ */
 
+/* Value setters, one per csuggest_type. Each writes the converted value
+ * into opt->dest and returns CSUGGEST_OK, or a negative error. The
+ * wrapper (csu_set_value) ensures tracking and rejects a NULL value for
+ * non-flag types before dispatching, and marks the option set after a
+ * successful write. */
+typedef int (*csu_setter)(csuggest_state *st, const csuggest_cmd *cmd,
+                          const csuggest_option *opt, const char *value,
+                          int source, int copy);
+
+static int set_flag(csuggest_state *st, const csuggest_cmd *cmd,
+                    const csuggest_option *opt, const char *value,
+                    int source, int copy) {
+    (void)st;
+    (void)cmd;
+    (void)source;
+    (void)copy;
+    if (value && !csu_iequals(value, "true") && strcmp(value, "1") != 0)
+        return CSUGGEST_ERR_INVALID;
+    if (opt->dest)
+        *(int *)opt->dest = 1;
+    return CSUGGEST_OK;
+}
+
+static int set_int(csuggest_state *st, const csuggest_cmd *cmd,
+                   const csuggest_option *opt, const char *value,
+                   int source, int copy) {
+    long v;
+    int rc;
+    (void)st;
+    (void)cmd;
+    (void)source;
+    (void)copy;
+    rc = csu_parse_long(value, &v);
+    if (rc != CSUGGEST_OK)
+        return rc;
+    if (opt->dest)
+        *(long *)opt->dest = v;
+    return CSUGGEST_OK;
+}
+
+static int set_double(csuggest_state *st, const csuggest_cmd *cmd,
+                      const csuggest_option *opt, const char *value,
+                      int source, int copy) {
+    double v;
+    int rc;
+    (void)st;
+    (void)cmd;
+    (void)source;
+    (void)copy;
+    rc = csu_parse_double(value, &v);
+    if (rc != CSUGGEST_OK)
+        return rc;
+    if (opt->dest)
+        *(double *)opt->dest = v;
+    return CSUGGEST_OK;
+}
+
+static int set_choice(csuggest_state *st, const csuggest_cmd *cmd,
+                      const csuggest_option *opt, const char *value,
+                      int source, int copy) {
+    const char *match = NULL;
+    int i;
+    (void)st;
+    (void)cmd;
+    (void)source;
+    (void)copy;
+    if (opt->choices) {
+        for (i = 0; opt->choices[i]; i++) {
+            if (strcmp(opt->choices[i], value) == 0) {
+                match = opt->choices[i];
+                break;
+            }
+        }
+    }
+    if (!match)
+        return CSUGGEST_ERR_INVALID;
+    if (opt->dest)
+        *(const char **)opt->dest = match;
+    return CSUGGEST_OK;
+}
+
+static int set_multi(csuggest_state *st, const csuggest_cmd *cmd,
+                     const csuggest_option *opt, const char *value,
+                     int source, int copy) {
+    csuggest_str_list *list = (csuggest_str_list *)opt->dest;
+    const char *stored = value;
+    if (copy) {
+        stored = csu_arena_copy(st, value);
+        if (!stored)
+            return CSUGGEST_ERR_NOSPACE;
+    }
+    if (list) {
+        int flat0 = csu_flat_index(st->root, cmd,
+                                   (int)(opt - cmd->options));
+        /* A higher layer replaces a lower layer's values. */
+        if (flat0 >= 0 && csu_is_set(st, flat0) &&
+            csu_source_of(st, flat0) < source)
+            list->count = 0;
+        if (list->count >= list->cap)
+            return CSUGGEST_ERR_NOSPACE;
+        list->items[list->count++] = stored;
+    }
+    return CSUGGEST_OK;
+}
+
+/* STRING, PATH, and DIR all store a (possibly arena-copied) string. */
+static int set_string(csuggest_state *st, const csuggest_cmd *cmd,
+                      const csuggest_option *opt, const char *value,
+                      int source, int copy) {
+    const char *stored = value;
+    (void)cmd;
+    (void)source;
+    if (copy) {
+        stored = csu_arena_copy(st, value);
+        if (!stored)
+            return CSUGGEST_ERR_NOSPACE;
+    }
+    if (opt->dest)
+        *(const char **)opt->dest = stored;
+    return CSUGGEST_OK;
+}
+
+static const csu_setter csu_setters[] = {
+    [CSUGGEST_FLAG] = set_flag,
+    [CSUGGEST_STRING] = set_string,
+    [CSUGGEST_INT] = set_int,
+    [CSUGGEST_DOUBLE] = set_double,
+    [CSUGGEST_PATH] = set_string,
+    [CSUGGEST_DIR] = set_string,
+    [CSUGGEST_CHOICE] = set_choice,
+    [CSUGGEST_MULTI] = set_multi,
+};
+
 int csu_set_value(csuggest_state *st, const csuggest_cmd *cmd,
                   const csuggest_option *opt, const char *value,
                   int source, int copy) {
     int flat;
+    csu_setter setter;
+    int rc;
 
     /* Ensure tracking covers this option before writing anything, so a
      * short allocator fails before any side effect. */
@@ -249,71 +395,17 @@ int csu_set_value(csuggest_state *st, const csuggest_cmd *cmd,
         if (rc0 != CSUGGEST_OK)
             return rc0;
     }
-    if (opt->type == CSUGGEST_FLAG) {
-        if (value && !csu_iequals(value, "true") && strcmp(value, "1") != 0)
-            return CSUGGEST_ERR_INVALID;
-        if (opt->dest)
-            *(int *)opt->dest = 1;
-    } else if (value == NULL) {
+    if (opt->type != CSUGGEST_FLAG && value == NULL)
         return CSUGGEST_ERR_MISSING;
-    } else if (opt->type == CSUGGEST_INT) {
-        long v;
-        int rc = csu_parse_long(value, &v);
-        if (rc != CSUGGEST_OK)
-            return rc;
-        if (opt->dest)
-            *(long *)opt->dest = v;
-    } else if (opt->type == CSUGGEST_DOUBLE) {
-        double v;
-        int rc = csu_parse_double(value, &v);
-        if (rc != CSUGGEST_OK)
-            return rc;
-        if (opt->dest)
-            *(double *)opt->dest = v;
-    } else if (opt->type == CSUGGEST_CHOICE) {
-        const char *match = NULL;
-        int i;
-        if (opt->choices) {
-            for (i = 0; opt->choices[i]; i++) {
-                if (strcmp(opt->choices[i], value) == 0) {
-                    match = opt->choices[i];
-                    break;
-                }
-            }
-        }
-        if (!match)
-            return CSUGGEST_ERR_INVALID;
-        if (opt->dest)
-            *(const char **)opt->dest = match;
-    } else if (opt->type == CSUGGEST_MULTI) {
-        csuggest_str_list *list = (csuggest_str_list *)opt->dest;
-        const char *stored = value;
-        if (copy) {
-            stored = csu_arena_copy(st, value);
-            if (!stored)
-                return CSUGGEST_ERR_NOSPACE;
-        }
-        if (list) {
-            int flat0 = csu_flat_index(st->root, cmd,
-                                       (int)(opt - cmd->options));
-            /* A higher layer replaces a lower layer's values. */
-            if (flat0 >= 0 && csu_is_set(st, flat0) &&
-                csu_source_of(st, flat0) < source)
-                list->count = 0;
-            if (list->count >= list->cap)
-                return CSUGGEST_ERR_NOSPACE;
-            list->items[list->count++] = stored;
-        }
-    } else { /* CSUGGEST_STRING, CSUGGEST_PATH, CSUGGEST_DIR */
-        const char *stored = value;
-        if (copy) {
-            stored = csu_arena_copy(st, value);
-            if (!stored)
-                return CSUGGEST_ERR_NOSPACE;
-        }
-        if (opt->dest)
-            *(const char **)opt->dest = stored;
-    }
+    if (opt->type < 0 ||
+        (size_t)opt->type >= sizeof(csu_setters) / sizeof(csu_setters[0]))
+        return CSUGGEST_ERR_INVALID;
+    setter = csu_setters[opt->type];
+    if (!setter)
+        return CSUGGEST_ERR_INVALID;
+    rc = setter(st, cmd, opt, value, source, copy);
+    if (rc != CSUGGEST_OK)
+        return rc;
 
     /* Tracking was ensured at the top, so this cannot fail. */
     if (flat >= 0) {
@@ -349,6 +441,51 @@ static void set_error(csuggest_state *st, int err, int arg,
     st->error = err;
     st->error_arg = arg;
     st->error_token = token;
+}
+
+/* Apply one parsed option: flag check, value acquisition, set_value,
+ * and error reporting. `attached` is the value attached to the token
+ * (`--name=value` or `-rVALUE`), or NULL to take the next argv element.
+ * A flag with an attached value is an error; a flag never consumes the
+ * next element. On error the state records it and the error is
+ * returned; on success CSUGGEST_OK. `*i` advances when the value came
+ * from the next argv element. */
+static int apply_option(csuggest_state *st, int argc, char **argv, int *i,
+                        const csuggest_cmd *owner,
+                        const csuggest_option *opt, const char *attached,
+                        const char *tok) {
+    const char *value;
+    int value_arg;
+    int rc;
+    if (opt->type == CSUGGEST_FLAG) {
+        if (attached) {
+            set_error(st, CSUGGEST_ERR_INVALID, *i, tok);
+            return CSUGGEST_ERR_INVALID;
+        }
+        rc = csu_set_value(st, owner, opt, NULL, 3, 0);
+        if (rc != CSUGGEST_OK) {
+            set_error(st, rc, *i, tok);
+            return rc;
+        }
+        return CSUGGEST_OK;
+    }
+    if (attached) {
+        value = attached;
+        value_arg = *i;
+    } else {
+        if (*i + 1 >= argc) {
+            set_error(st, CSUGGEST_ERR_MISSING, *i, tok);
+            return CSUGGEST_ERR_MISSING;
+        }
+        value = argv[++(*i)];
+        value_arg = *i;
+    }
+    rc = csu_set_value(st, owner, opt, value, 3, 0);
+    if (rc != CSUGGEST_OK) {
+        set_error(st, rc, value_arg, argv[value_arg]);
+        return rc;
+    }
+    return CSUGGEST_OK;
 }
 
 #define CSUGGEST_MAX_DEPTH 64
@@ -395,8 +532,6 @@ int csuggest_parse(csuggest_state *st, int argc, char **argv) {
                 eq ? (size_t)(eq - name) : strlen(name);
             const csuggest_option *opt;
             const csuggest_cmd *owner = cmd;
-            const char *value;
-            int value_arg;
             int rc;
             if (name_len == 4 && strncmp(name, "help", 4) == 0 && !eq) {
                 st->matched = cmd;
@@ -408,34 +543,10 @@ int csuggest_parse(csuggest_state *st, int argc, char **argv) {
                 set_error(st, CSUGGEST_ERR_UNKNOWN, i, tok);
                 return CSUGGEST_ERR_UNKNOWN;
             }
-            if (opt->type == CSUGGEST_FLAG) {
-                if (eq) {
-                    set_error(st, CSUGGEST_ERR_INVALID, i, tok);
-                    return CSUGGEST_ERR_INVALID;
-                }
-                rc = csu_set_value(st, owner, opt, NULL, 3, 0);
-                if (rc != CSUGGEST_OK) {
-                    set_error(st, rc, i, tok);
-                    return rc;
-                }
-                continue;
-            }
-            if (eq) {
-                value = eq + 1;
-                value_arg = i;
-            } else {
-                if (i + 1 >= argc) {
-                    set_error(st, CSUGGEST_ERR_MISSING, i, tok);
-                    return CSUGGEST_ERR_MISSING;
-                }
-                value = argv[++i];
-                value_arg = i;
-            }
-            rc = csu_set_value(st, owner, opt, value, 3, 0);
-            if (rc != CSUGGEST_OK) {
-                set_error(st, rc, value_arg, argv[value_arg]);
+            rc = apply_option(st, argc, argv, &i, owner, opt,
+                              eq ? eq + 1 : NULL, tok);
+            if (rc != CSUGGEST_OK)
                 return rc;
-            }
             continue;
         }
         if (tok[0] == '-' && tok[1] != '\0' && tok[1] != '-') {
@@ -445,8 +556,7 @@ int csuggest_parse(csuggest_state *st, int argc, char **argv) {
                 char c = tok[j];
                 const csuggest_option *opt;
                 const csuggest_cmd *owner = cmd;
-                const char *value;
-                int value_arg;
+                const char *attached;
                 int rc;
                 if (c == 'h') {
                     st->matched = cmd;
@@ -457,31 +567,18 @@ int csuggest_parse(csuggest_state *st, int argc, char **argv) {
                     set_error(st, CSUGGEST_ERR_UNKNOWN, i, tok);
                     return CSUGGEST_ERR_UNKNOWN;
                 }
-                if (opt->type == CSUGGEST_FLAG) {
-                    rc = csu_set_value(st, owner, opt, NULL, 3, 0);
-                    if (rc != CSUGGEST_OK) {
-                        set_error(st, rc, i, tok);
-                        return rc;
-                    }
-                    continue;
-                }
-                if (tok[j + 1] != '\0') {
-                    value = tok + j + 1;
-                    value_arg = i;
-                } else {
-                    if (i + 1 >= argc) {
-                        set_error(st, CSUGGEST_ERR_MISSING, i, tok);
-                        return CSUGGEST_ERR_MISSING;
-                    }
-                    value = argv[++i];
-                    value_arg = i;
-                }
-                rc = csu_set_value(st, owner, opt, value, 3, 0);
-                if (rc != CSUGGEST_OK) {
-                    set_error(st, rc, value_arg, argv[value_arg]);
+                /* A flag takes no value; the rest of the cluster is more
+                 * options. A value option takes the rest as its value,
+                 * or the next argv element when the rest is empty. */
+                attached = opt->type == CSUGGEST_FLAG
+                               ? NULL
+                               : (tok[j + 1] != '\0' ? tok + j + 1 : NULL);
+                rc = apply_option(st, argc, argv, &i, owner, opt, attached,
+                                  tok);
+                if (rc != CSUGGEST_OK)
                     return rc;
-                }
-                break; /* value consumed the rest of the cluster */
+                if (opt->type != CSUGGEST_FLAG)
+                    break; /* value consumed the rest of the cluster */
             }
             continue;
         }

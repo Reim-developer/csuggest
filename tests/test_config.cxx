@@ -19,6 +19,7 @@ double g_ratio = 0.0;
 const char *g_mode = "fast";
 const char *g_outfile = nullptr;
 const char *g_input = nullptr;
+const char *g_dir = nullptr;
 const char *g_tag_items[8];
 csuggest_str_list g_tags = { g_tag_items, 0, 8 };
 const char *g_req = nullptr;
@@ -44,6 +45,8 @@ const csuggest_option g_run_opts[] = {
       nullptr, CSUGGEST_COMPLETE_NONE, nullptr, nullptr, 0 },
     { 'i', "input", "FILE", "Input file", CSUGGEST_PATH, &g_input, nullptr,
       CSUGGEST_COMPLETE_FILE, nullptr, nullptr, 0 },
+    { 'd', "dir", "DIR", "Directory", CSUGGEST_DIR, &g_dir, nullptr,
+      CSUGGEST_COMPLETE_DIR, nullptr, nullptr, 0 },
     { 't', "tag", "TAG", "Tag", CSUGGEST_MULTI, &g_tags, nullptr,
       CSUGGEST_COMPLETE_NONE, nullptr, nullptr, 0 },
     { 0, "req", "VAL", "Required", CSUGGEST_STRING, &g_req, nullptr,
@@ -54,7 +57,7 @@ const csuggest_option g_run_opts[] = {
 
 const csuggest_cmd g_run_cmd = {
     "run", "Run the thing", nullptr,
-    g_run_opts, 5, nullptr, 0, nullptr, nullptr, 0,
+    g_run_opts, 6, nullptr, 0, nullptr, nullptr, 0,
 };
 
 const csuggest_cmd g_subcommands[] = {
@@ -79,6 +82,7 @@ void clear_env() {
     unsetenv("TOOL_RATIO");
     unsetenv("TOOL_RUN_OUTPUT");
     unsetenv("TOOL_RUN_TAG");
+    unsetenv("TOOL_RUN_DIR");
     unsetenv("TOOL_BOGUS");
 }
 
@@ -128,6 +132,7 @@ protected:
         g_mode = "fast";
         g_outfile = nullptr;
         g_input = nullptr;
+        g_dir = nullptr;
         g_tags.count = 0;
         g_req = nullptr;
         g_secret = 0;
@@ -284,6 +289,35 @@ TEST_F(ConfigTest, FileStringLivesInArena) {
     EXPECT_STREQ(g_outfile, "some/path.txt");
 }
 
+TEST_F(ConfigTest, FileDir) {
+    ASSERT_TRUE(write_config("[run]\ndir = /var/data\n"));
+    ASSERT_EQ(csuggest_load_file(st_, kConfigPath), CSUGGEST_OK);
+    ASSERT_NE(g_dir, nullptr);
+    EXPECT_STREQ(g_dir, "/var/data");
+    /* show_config walks the matched path: descend into run first. */
+    ASSERT_EQ(parse({ "run", "--req", "x" }), CSUGGEST_OK);
+    EXPECT_TRUE(line_has(show_config(), "--dir", "/var/data", "file"));
+}
+
+TEST_F(ConfigTest, FilePath) {
+    ASSERT_TRUE(write_config("[run]\ninput = /some/file\n"));
+    ASSERT_EQ(csuggest_load_file(st_, kConfigPath), CSUGGEST_OK);
+    ASSERT_NE(g_input, nullptr);
+    EXPECT_STREQ(g_input, "/some/file");
+}
+
+TEST_F(ConfigTest, FileDouble) {
+    ASSERT_TRUE(write_config("ratio = 2.5\n"));
+    ASSERT_EQ(csuggest_load_file(st_, kConfigPath), CSUGGEST_OK);
+    EXPECT_DOUBLE_EQ(g_ratio, 2.5);
+    EXPECT_TRUE(line_has(show_config(), "--ratio", "2.5", "file"));
+}
+
+TEST_F(ConfigTest, FileBadDouble) {
+    ASSERT_TRUE(write_config("ratio = abc\n"));
+    EXPECT_EQ(csuggest_load_file(st_, kConfigPath), CSUGGEST_ERR_INVALID);
+}
+
 TEST_F(ConfigTest, FileDirectoryIsIoError) {
     EXPECT_EQ(csuggest_load_file(st_, "/tmp"), CSUGGEST_ERR_IO);
 }
@@ -301,6 +335,13 @@ TEST_F(ConfigTest, EnvSubcommand) {
     setenv("TOOL_RUN_OUTPUT", "out.txt", 1);
     ASSERT_EQ(csuggest_load_env(st_, "TOOL"), CSUGGEST_OK);
     EXPECT_STREQ(g_outfile, "out.txt");
+}
+
+TEST_F(ConfigTest, EnvDir) {
+    setenv("TOOL_RUN_DIR", "/tmp", 1);
+    ASSERT_EQ(csuggest_load_env(st_, "TOOL"), CSUGGEST_OK);
+    ASSERT_NE(g_dir, nullptr);
+    EXPECT_STREQ(g_dir, "/tmp");
 }
 
 TEST_F(ConfigTest, EnvFlagOne) {

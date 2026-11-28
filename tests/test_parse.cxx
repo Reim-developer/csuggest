@@ -17,6 +17,7 @@ double g_ratio = 0.0;
 const char *g_mode = "fast";
 const char *g_outfile = nullptr;
 const char *g_input = nullptr;
+const char *g_dir = nullptr;
 const char *g_tag_items[8];
 csuggest_str_list g_tags = { g_tag_items, 0, 8 };
 const char *g_req = nullptr;
@@ -65,6 +66,8 @@ const csuggest_option g_run_opts[] = {
       nullptr, CSUGGEST_COMPLETE_NONE, nullptr, nullptr, 0 },
     { 'i', "input", "FILE", "Input file", CSUGGEST_PATH, &g_input, nullptr,
       CSUGGEST_COMPLETE_FILE, nullptr, nullptr, 0 },
+    { 'd', "dir", "DIR", "Directory", CSUGGEST_DIR, &g_dir, nullptr,
+      CSUGGEST_COMPLETE_DIR, nullptr, nullptr, 0 },
     { 't', "tag", "TAG", "Tag", CSUGGEST_MULTI, &g_tags, nullptr,
       CSUGGEST_COMPLETE_NONE, nullptr, nullptr, 0 },
     { 0, "req", "VAL", "Required", CSUGGEST_STRING, &g_req, nullptr,
@@ -75,7 +78,7 @@ const csuggest_option g_run_opts[] = {
 
 const csuggest_cmd g_run_cmd = {
     "run", "Run the thing", nullptr,
-    g_run_opts, 5, nullptr, 0, run_handler, nullptr, 0,
+    g_run_opts, 6, nullptr, 0, run_handler, nullptr, 0,
 };
 
 const csuggest_cmd g_empty_cmd = {
@@ -113,6 +116,7 @@ protected:
         g_mode = "fast";
         g_outfile = nullptr;
         g_input = nullptr;
+        g_dir = nullptr;
         g_tags.count = 0;
         g_req = nullptr;
         g_secret = 0;
@@ -239,6 +243,43 @@ TEST_F(ParseTest, BadChoice) {
 TEST_F(ParseTest, ChoiceOk) {
     ASSERT_EQ(parse({ "--mode", "slow" }), CSUGGEST_OK);
     EXPECT_STREQ(g_mode, "slow");
+}
+
+TEST_F(ParseTest, DirValue) {
+    ASSERT_EQ(parse({ "run", "--req", "x", "--dir", "/tmp" }), CSUGGEST_OK);
+    ASSERT_NE(g_dir, nullptr);
+    EXPECT_STREQ(g_dir, "/tmp");
+}
+
+TEST_F(ParseTest, DirValueEquals) {
+    ASSERT_EQ(parse({ "run", "--req", "x", "--dir=/var" }), CSUGGEST_OK);
+    ASSERT_NE(g_dir, nullptr);
+    EXPECT_STREQ(g_dir, "/var");
+}
+
+TEST_F(ParseTest, DirValueShortAttached) {
+    ASSERT_EQ(parse({ "run", "--req", "x", "-d/home" }), CSUGGEST_OK);
+    ASSERT_NE(g_dir, nullptr);
+    EXPECT_STREQ(g_dir, "/home");
+}
+
+/* A type outside the dispatch table is rejected, not stored as a string. */
+TEST(ParseBogusType, InvalidTypeRejected) {
+    static int dest = 0;
+    static const csuggest_option opts[] = {
+        { 0, "bogus", "VAL", "Bogus", static_cast<csuggest_type>(99), &dest,
+          nullptr, CSUGGEST_COMPLETE_NONE, nullptr, nullptr, 0 },
+    };
+    static const csuggest_cmd root = {
+        "tool", "Tool", nullptr, opts, 1, nullptr, 0, nullptr, nullptr, 0,
+    };
+    csuggest_state *st = csuggest_state_new(&root, nullptr);
+    ASSERT_NE(st, nullptr);
+    char *argv[] = { const_cast<char *>("tool"),
+                     const_cast<char *>("--bogus"),
+                     const_cast<char *>("x") };
+    EXPECT_EQ(csuggest_parse(st, 3, argv), CSUGGEST_ERR_INVALID);
+    csuggest_state_free(st);
 }
 
 TEST_F(ParseTest, EmptyStringValueOk) {
