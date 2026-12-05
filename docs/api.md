@@ -1,6 +1,6 @@
 # csuggest API reference
 
-Version 0.1.0. All public declarations live in `include/csuggest.h` (umbrella)
+Version 1.1.0. All public declarations live in `include/csuggest.h` (umbrella)
 and `include/csuggest/*.h`. Each module header is self-contained and may be
 included on its own.
 

@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.16)
-project(csuggest VERSION 0.1.0 LANGUAGES C CXX)
+project(csuggest VERSION 1.1.0 LANGUAGES C CXX)
+
+# The version macros are generated from the project version above, so
+# the header and the package version cannot diverge.
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/cmake/version.h.in
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/csuggest/version.h @ONLY)
 
 include(cmake/embed_templates.cmake)
 csu_embed_templates(${CMAKE_CURRENT_BINARY_DIR}/csu_templates.c
@@ -14,6 +19,7 @@ add_library(csuggest src/error.c src/parse.c src/state.c src/help.c
     src/completion_fish.c src/completion_powershell.c src/template.c
     ${CMAKE_CURRENT_BINARY_DIR}/csu_templates.c)
 target_include_directories(csuggest PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/generated>
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
 target_compile_features(csuggest PUBLIC c_std_99)
@@ -32,6 +38,8 @@ install(TARGETS csuggest
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/generated/csuggest/version.h
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/csuggest)
 
 option(CSUGGEST_BUILD_EXAMPLES "Build csuggest examples" ON)
 

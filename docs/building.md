@@ -39,7 +39,7 @@ include(FetchContent)
 FetchContent_Declare(
     csuggest
     GIT_REPOSITORY https://github.com/Reim-developer/csuggest.git
-    GIT_TAG v0.1.0
+    GIT_TAG v1.1.0
 )
 FetchContent_MakeAvailable(csuggest)
 target_link_libraries(myapp PRIVATE csuggest)
