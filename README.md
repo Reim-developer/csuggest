@@ -109,4 +109,4 @@ a C++17 compiler and network access for the GoogleTest download.
 
 ## License
 
-Dual-licensed under the MIT License or the Apache License, Version 2.0. See `LICENSE-MIT` and `LICENSE-APACHE`. Attribution notices are in the `NOTICE` file.
+Licensed under the Apache License, Version 2.0. See `LICENSE` for the license text and `NOTICE` for attribution notices.
